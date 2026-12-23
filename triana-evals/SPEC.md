@@ -1,0 +1,240 @@
+# Triana Evals: build contract
+
+Status: accepted build contract for the first version. Test authors and implementation authors both
+work from this file. If something here is unclear or contradictory, stop and report it; do not invent
+product meaning.
+
+## 1. What it is
+
+A small command-line tool for teams that already have conversation traces from a conversational
+agent. It runs a task set against the agent, saves every run, compares any two runs, keeps the task
+set healthy, and grades live traces with the same checks.
+
+- **No model calls of its own.** Every place that needs intelligence is a *socket*: a shell command
+  the user supplies.
+- **The file formats are the product.** Every file carries `"schema": "triana-evals/1"`.
+- **Deterministic code owns** identity, set version, denominators, arithmetic and comparability.
+- **Unknown is not pass.** A trial that broke for an infrastructure reason is recorded as an error,
+  never as a pass or a fail, and is reported separately in every count.
+
+## 2. Package
+
+- Directory `triana-evals/` at the repository root. Python package `triana_evals` under
+  `triana-evals/src/`. Console script `triana-evals` (also `python -m triana_evals`).
+- Python `>=3.11`. One runtime dependency: `pydantic>=2,<3`. Dev: `pytest`, `ruff`, `mypy` (strict).
+- Managed with `uv`. Tests in `triana-evals/tests/`. Tests use made-up fixtures only.
+- Modules: `formats.py`, `store.py`, `sockets.py`, `checks.py`, `runner.py`, `metrics.py`,
+  `scrub.py`, `adapters/` (one file per import format), `cli.py`.
+- No network, no model SDKs, no import from `triana-labs`, `triana-core` or `triana-backend`.
+- Verification gate, run from `triana-evals/`:
+  `uv run ruff check . && uv run ruff format --check . && uv run mypy src && uv run pytest -q`
+
+## 3. Layout on disk
+
+```
+<set>/                    the eval set directory, passed as --set
+  tasks/<id>.json         one task
+  CHANGELOG.jsonl         one line per add, edit, retire, graduate or split
+  labels.jsonl            human grades
+  noise_floor.json        one entry per set version
+  runs/<run-id>/
+    manifest.json
+    trials.jsonl          one row per graded trial
+    errors.jsonl          one row per trial that broke for an infrastructure reason
+    transcripts/<task_id>__<trial>.json
+<traces>/                 imported traces, one file per trace: <id>.json
+```
+
+All JSON files are written with sorted keys and UTF-8, one trailing newline. `.jsonl` files are
+append-only.
+
+## 4. Formats
+
+Unknown fields are rejected (pydantic `extra="forbid"`). A file whose `schema` is not
+`triana-evals/1` is rejected with a clear error and exit code 2.
+
+**Message** `{role, text, tool_calls}`: `role` is `user`, `assistant`, `tool` or `system`. `text` is
+a string (may be empty). `tool_calls` is a list of `{name, arguments, result}`; `arguments` is an
+object, `result` is any JSON value or null. `time` is an optional ISO string.
+
+**Trace** `{schema, id, messages, source, scrubbed}`: `source` is a free string naming the adapter
+and origin; `scrubbed` is a boolean. Optional `meta` object for adapter-specific facts (for example
+an external reward).
+
+**Task** `{schema, id, kind, conversation, scenario, context, checks, tags, split, source_trace,
+status}`:
+- `id`: `[a-z0-9][a-z0-9._-]*`.
+- `kind`: `replay` or `scenario`. A `replay` task holds `conversation` (list of messages; the last
+  message has role `user`) and the agent produces the next reply. A `scenario` task holds `scenario`
+  (object) and no conversation. Only `replay` runs in this version; `run` records a `scenario` task
+  as an error with reason `scenario_not_supported`.
+- `context`: optional object passed to the agent socket unchanged.
+- `checks`: list of Check; at least one.
+- `tags`: list of strings. `split`: `tune`, `held_out` or `regression` (default `tune`).
+- `source_trace`: optional trace id. `status`: `active` or `retired` (default `active`).
+
+**Check** `{id, kind, scope, ...arguments}`: `id` is unique inside a task. `scope` is `reply` (the
+agent's new reply and its tool calls only) or `conversation` (the whole conversation including the
+new reply). Kinds and arguments:
+
+| Kind | Arguments | Passes when |
+|---|---|---|
+| `contains` | `value`, `case_sensitive` (default false) | the text contains `value` |
+| `not_contains` | `value`, `case_sensitive` (default false) | the text does not contain `value` |
+| `regex` | `pattern` | `re.search(pattern, text)` matches |
+| `tool_called` | `name`, optional `arguments` (subset match), optional `times` | the tool was called (exactly `times` times if given) with arguments containing the given subset |
+| `tool_not_called` | `name` | the tool was not called |
+| `tool_order` | `names` (list) | the named tools were called in that relative order |
+| `max_turns` | `value` | the number of assistant messages in the conversation is `<= value` |
+| `state` | `expect` (object) | every key in `expect` equals the same key in the agent socket's `end_state` (dotted keys walk nested objects) |
+| `judge` | `question` | the judge socket returns `pass` |
+
+"The text" is, for scope `reply`, the new reply's text; for scope `conversation`, every message's
+text joined with newlines, each line prefixed by `role: `. Tool calls considered are, for `reply`,
+the new reply's; for `conversation`, all of them in order.
+
+A check result is `pass`, `fail` or `error`. `error` carries a `reason` string. It happens when:
+`state` is used and the agent returned no `end_state`; `judge` is used and no judge socket was
+given, or the judge socket failed; a `regex` pattern does not compile.
+
+**Trial row** `{schema, run_id, task_id, trial, grade, checks, cost_usd, latency_ms, turns, triage}`:
+`trial` counts from 0. `grade` is `pass` when every check passed, `fail` when at least one failed and
+none errored. `checks` is a list of `{id, result, reason}`. `cost_usd` and `latency_ms` are numbers
+or null. `triage` is null until set. If any check result is `error`, or the agent socket failed, the
+trial gets no trial row; it gets an **error row** `{schema, run_id, task_id, trial, reason, detail}`
+in `errors.jsonl`.
+
+**Run manifest** `{schema, run_id, set_version, agent_label, git_commit, sockets, k, note,
+task_ids, started_at, ended_at, status}`: `sockets` is `{agent, judge, user}`, each null or
+`{command, identity}` where `identity` is the first 12 hex characters of the SHA-256 of the command
+string. `git_commit` is the current commit of the working directory or null. `status` is `running`
+or `complete`.
+
+**Changelog line** `{schema, time, task_id, action, reason, set_version_before,
+set_version_after}`: `action` is `add`, `edit`, `retire`, `graduate` or `split`.
+
+**Label** `{schema, target, check_id, grade, who, time}`: `target` is `<run_id>/<task_id>/<trial>`
+for a trial or `trace:<trace_id>` for a trace. `grade` is `pass` or `fail`.
+
+**Set version.** The first 12 hex characters of the SHA-256 over the canonical JSON (sorted keys,
+no whitespace) of all tasks with `status: active`, sorted by id, joined by newlines. A set with no
+active tasks has the version of the empty string. Retiring, adding or editing a task changes it.
+
+## 5. Sockets
+
+A socket is a shell command. Triana Evals writes one JSON object to its standard input and reads one
+JSON object from its standard output. Standard error is captured for the error detail.
+
+Request to the `agent` socket:
+`{schema, socket: "agent", trial_id, reset, task_id, context, messages}`. `trial_id` is
+`<run_id>/<task_id>/<trial>`. `reset` is `true` on the first call of every trial.
+
+Response: `{reply, tool_calls, cost_usd, latency_ms, end_state}`. Only `reply` (string) is required.
+
+Request to the `judge` socket: `{schema, socket: "judge", question, text}`.
+Response: `{grade: "pass" | "fail", reason}`.
+
+A socket call fails when the command exits non-zero, exceeds the timeout (`--timeout`, default 120
+seconds), prints something that is not a JSON object, or omits a required field. A failed call is
+not retried unless `--retries N` is given (default 0). Each attempt is counted; a trial that
+succeeds on a retry is graded normally and its error attempts are not written to `errors.jsonl`.
+Error reasons: `socket_exit`, `socket_timeout`, `socket_bad_json`, `socket_bad_shape`.
+
+## 6. Commands
+
+Every command takes `--set DIR` unless noted. Exit code 0 on success, 2 on bad input, 1 on any other
+failure. Commands print human-readable text by default and one JSON object with `--json`.
+
+| Command | Behaviour |
+|---|---|
+| `tasks add FILE --reason TEXT` | Validates the task file, copies it to `tasks/<id>.json`, writes a changelog line. Refuses an id that already exists. |
+| `tasks edit FILE --reason TEXT` | Replaces an existing task of the same id. Refuses an unknown id. |
+| `tasks retire ID --reason TEXT` | Sets `status: retired`. |
+| `tasks list [--split S] [--tag T] [--all]` | Lists active tasks (all with `--all`), and prints the set version. |
+| `tasks split --held-out FRACTION --seed N --reason TEXT` | Assigns `tune` or `held_out` at random within each tag group (a task's group is its sorted tags joined by a comma). Tasks in `regression` are left alone. Deterministic for a given seed and task set. Never reads runs or scores. |
+| `tasks health` | Reads saved runs of the current set version. Flags per task: `always_pass` (every graded trial passed, at least 2 runs), `half_pass` (pass rate from 0.3 to 0.7 inclusive over at least 4 graded trials), `never_run`, `always_fail`. |
+| `tasks graduate --reason TEXT` | Moves `always_pass` tasks in `tune` to `regression`. |
+| `run --agent CMD [--judge CMD] --k N --label TEXT [--note TEXT] [--run-id ID] [--split S] [--timeout S] [--retries N]` | Runs every active task (in the split if given) `k` times. Writes manifest, trial rows, error rows and transcripts. |
+| `run --resume RUN_ID --agent CMD ...` | Continues a run: skips every (task, trial) that already has a trial row; retries those that only have error rows or nothing. |
+| `metrics RUN_ID` | Prints the metrics of section 7 for one run, overall and per split. |
+| `diff A B [--save-noise-floor]` | Compares two runs (section 7). |
+| `import --adapter NAME --in PATH --out TRACES_DIR [--scrub-field NAME ...]` | Turns an export into trace files. Scrubs first (section 8). No `--set` needed. |
+| `grade-traces --traces DIR --checks FILE [--judge CMD] [--out FILE]` | Applies `conversation`-scope checks from a JSON file (a list of Check) to every trace. Prints the failure rate per check and overall, with denominators, and lists failing trace ids. Checks with scope `reply` are rejected. No `--set` needed. |
+| `label TARGET CHECK_ID GRADE --who NAME` | Appends a label. |
+| `agree [--run RUN_ID] [--graded FILE]` | For each check id: how many labelled targets, how many where the check's result equals the human grade, and the two error kinds (check failed but human passed; check passed but human failed). `--graded` reads the output file of `grade-traces`. |
+| `show RUN_ID [--task ID] [--include-held-out]` | Prints failed trials with their transcripts. Refuses to print trials of `held_out` tasks unless `--include-held-out` is given; it says how many were withheld. |
+| `triage RUN_ID TASK_ID TRIAL BUCKET` | Records one of `agent_gap`, `grader_disagreement`, `harness`, `bad_task`, `chance` on a failed trial row. This rewrites `trials.jsonl` in place and is the only command that does. |
+
+Runs are never edited after `status: complete`, except for `triage`.
+
+## 7. Metrics
+
+All metrics are computed over **graded** trials. Errors are reported beside them as a count and are
+never in a denominator of a pass rate.
+
+- **Mean pass rate**: passed trials divided by graded trials, with both numbers shown.
+- **Per-task pass rate**: for each task, passed over graded trials.
+- **pass@k**: the mean over tasks of `1 - C(n-c, k)/C(n, k)`, where the task has `n` graded trials
+  and `c` passes. Tasks with `n < k` are left out and counted as `tasks_excluded`.
+- **pass^k**: the mean over tasks of `C(c, k)/C(n, k)`, same exclusion rule. Never `rate ** k`.
+- **Interval on the mean pass rate**: a 95% Wilson score interval on passed over graded trials. It is
+  labelled `wilson_trials` and the output says that trials of one task are not independent, so the
+  true interval is wider.
+- **Guardrails**: total and mean `cost_usd`, mean `latency_ms`, mean `turns`, over trials that
+  reported them, with the count that reported.
+
+`diff A B` reports, for the tasks both runs graded (the shared tasks):
+
+- each metric for both runs, overall and for `tune`, `held_out` and `regression` separately;
+- the **paired difference**: for each shared task `d = rate_B - rate_A`; the mean of `d`, and a 95%
+  interval `mean ± t * sd / sqrt(m)` over the `m` shared tasks, using Student's t (a built-in table
+  for 1 to 30 degrees of freedom, 1.96 above). With fewer than 2 shared tasks the interval is null;
+- tasks that **flipped**: `pass_to_fail` (rate 1.0 in A and below 1.0 in B), `fail_to_pass` (below
+  1.0 in A and 1.0 in B), and for each the two rates;
+- the **noise floor** for the set version if one is stored, and whether the absolute mean paired
+  difference is `inside` or `outside` it; `unknown` when none is stored;
+- the `note` of each run;
+- failures by triage bucket for each run, counting untriaged failures as `untriaged`;
+- **warnings** when the set versions differ, when the judge socket identity differs, or when `k`
+  differs. The comparison still runs on shared tasks.
+
+`diff A B --save-noise-floor` requires the same set version and the same `agent_label` in both runs
+(else exit 2). It stores `{set_version, value, run_a, run_b, time}` in `noise_floor.json`, where
+`value` is the absolute mean paired difference. A stored value for the same set version is replaced
+and the replacement is noted in the output.
+
+## 8. Import and scrub
+
+`scrub.py` replaces, in every message text and in string values of tool-call arguments and results:
+email addresses with `[email]`, phone numbers (7 or more digits allowing spaces, dashes, dots,
+parentheses and a leading `+`) with `[phone]`. With `--scrub-field NAME`, any object key equal to
+`NAME` anywhere in tool-call arguments, results or trace `meta` has its value replaced by
+`[scrubbed]`. Traces are written with `scrubbed: true`. Scrubbing runs before anything is written.
+
+Adapters:
+
+- `chat-jsonl`: one conversation per line: `{"id": ..., "messages": [{"role", "content" or "text",
+  "tool_calls"?}], "meta"?: {...}}`. A missing id becomes `line-<n>`.
+- `tau2`: a directory holding `tasks/<n>/attempts/<attempt>/tau2-results.json`. Each file has
+  `simulations[]` with `task_id`, `trial`, `messages[]` (`role`, `content`, `tool_calls` possibly
+  null, each `{id, name, arguments}`), and `reward_info.reward`. Messages with role `tool` carry the
+  result of the tool call with the matching `id`; the adapter folds each result into the matching
+  call's `result` and drops the `tool` message. One trace per simulation, id
+  `tau2-<task_id>-<trial>`, with `meta: {"reward": <float>, "task_id": <str>}`. The `info` block,
+  which may hold endpoint settings, is never copied.
+
+A malformed input line or file stops the import with exit code 2 and names the line or file.
+
+## 9. Build steps
+
+Each step is one slice: tests first, then implementation, then a commit.
+
+1. Formats, task store, set version, changelog: `tasks add / edit / retire / list`.
+2. Sockets, replay run, code checks (all kinds except `judge`), saved runs, resume: `run`.
+3. Metrics, `diff`, noise floor: `metrics`, `diff`.
+4. Import with scrub, `grade-traces`: `import`, `grade-traces`.
+5. Judge check, `label`, `agree`, `show`, `triage`, `tasks split`, `tasks health`,
+   `tasks graduate`.
+
+Out of scope: scenario runs and the user socket, a demo command, Langfuse and LangSmith adapters,
+dashboards, any hosted service.
