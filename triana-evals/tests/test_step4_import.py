@@ -249,9 +249,14 @@ def import_one(tmp_path: Path, out_dir: Path, row: dict[str, Any], *extra: str) 
         ("Call 415-555-0123 now", "Call [phone] now"),
         ("Call 415.555.0123 now", "Call [phone] now"),
         ("Call 415 555 0123 now", "Call [phone] now"),
-        ("Call 555-0123 now", "Call [phone] now"),
-        ("Call 5550123 now", "Call [phone] now"),
         ("Call +442079460958 now", "Call [phone] now"),
+        ("Call +14155550100 now", "Call [phone] now"),
+        ("Call +1 415 555 0100 now", "Call [phone] now"),
+        ("Call +44 (20) 7946-0958 now", "Call [phone] now"),
+        ("Call 98765 43 210 now", "Call [phone] now"),
+        ("Call (415)555-0100 now", "Call [phone] now"),
+        ("Order #W2378156 ships to 415-555-0100", "Order #W2378156 ships to [phone]"),
+        ("415-555-0100 or #W2378156, ask 2026-12-24", "[phone] or #W2378156, ask 2026-12-24"),
         ("Write x@y.com or ring 020 7946 0958 today", "Write [email] or ring [phone] today"),
     ],
 )
@@ -275,6 +280,16 @@ def test_scrub_message_text_every_role(
         "unicode ✓ café\ttab\nnew line\n  spaces  at the end  ",
         "",
         "email-like words: at the rate, dot com, [email] and [phone] literal",
+        "bare 7 digits 1234567 stay",
+        "bare 10 digits 4155550100 stay",
+        "bare 13 digits 1234567890123 stay",
+        "date 2026-12-24 stays",
+        "decimal 12.345678901234 stays",
+        "two groups 99999 99999 stay",
+        "two groups 555-0123 stay",
+        "order #W2378156 stays",
+        "id item_4155550100 stays",
+        "glued abc415-555-0100 stays",
     ],
 )
 def test_text_without_personal_data_is_byte_identical(
@@ -293,6 +308,7 @@ def test_scrub_covers_tool_call_arguments_and_results(tmp_path: Path, out_dir: P
             "to": "ann@example.com",
             "nested": {"phones": ["+1 415 555 0123", "no data here"], "n": 4155550123},
             "flag": True,
+            "also": "ring 415.555.0123 today",
         },
         "result": {
             "note": "reach me on 415-555-0123",
@@ -309,6 +325,7 @@ def test_scrub_covers_tool_call_arguments_and_results(tmp_path: Path, out_dir: P
         "to": "[email]",
         "nested": {"phones": ["[phone]", "no data here"], "n": 4155550123},
         "flag": True,
+        "also": "ring [phone] today",
     }
     assert got["result"] == {
         "note": "reach me on [phone]",
@@ -320,6 +337,47 @@ def test_scrub_covers_tool_call_arguments_and_results(tmp_path: Path, out_dir: P
     assert "ann@example.com" not in blob
     assert "555 0123" not in blob
     assert "555-0123" not in blob
+
+
+KEEP_IN_TOOLS = [
+    "4155550100",
+    "1234567",
+    "1234567890123",
+    "2026-12-24",
+    "12.345678901234",
+    "99999 99999",
+    "#W2378156",
+    "item_4155550100",
+    "abc415-555-0100",
+]
+
+
+def test_non_phone_values_in_tool_calls_are_unchanged(tmp_path: Path, out_dir: Path) -> None:
+    call = {
+        "name": "lookup",
+        "arguments": {"ids": list(KEEP_IN_TOOLS), "sentence": "see #W2378156 and 4155550100"},
+        "result": {"ids": list(KEEP_IN_TOOLS), "note": "order #W2378156 on 2026-12-24"},
+    }
+    row = {"id": "s", "messages": [{"role": "assistant", "content": "ok", "tool_calls": [call]}]}
+    t = import_one(tmp_path, out_dir, row)
+    got = t["messages"][0]["tool_calls"][0]
+    assert got["arguments"] == call["arguments"]
+    assert got["result"] == call["result"]
+
+
+def test_phone_next_to_order_id_in_tool_call_only_phone_replaced(
+    tmp_path: Path, out_dir: Path
+) -> None:
+    call = {
+        "name": "update",
+        "arguments": {"note": "order #W2378156 call +14155550100", "id": "#W2378156"},
+        "result": "item_4155550100 for 415-555-0100",
+    }
+    row = {"id": "s", "messages": [{"role": "assistant", "content": "ok", "tool_calls": [call]}]}
+    t = import_one(tmp_path, out_dir, row)
+    got = t["messages"][0]["tool_calls"][0]
+    assert got["arguments"] == {"note": "order #W2378156 call [phone]", "id": "#W2378156"}
+    assert got["result"] == "item_4155550100 for [phone]"
 
 
 def test_string_tool_result_is_scrubbed(tmp_path: Path, out_dir: Path) -> None:

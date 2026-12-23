@@ -385,3 +385,46 @@ More for step 3:
   `{"schema", "traces": <count>, "checks": [{"id", "graded", "failed", "errors", "failed_traces": [...]}],
   "overall": {"graded", "failed"}}`, where `overall` counts traces that failed at least one check
   over traces with at least one graded check.
+
+### Correction after step 4 verification: the phone rule
+
+The section 8 phone rule (7 or more digits) is replaced. On real traces it turned order numbers,
+product ids, dates and decimals into `[phone]`, which destroys the tool-call arguments that checks
+read. New rule. A phone number is one of:
+
+1. A leading `+` followed by 8 to 15 digits, with single spaces, dashes, dots or parentheses
+   allowed between digits (`+1 415 555 0100`, `+14155550100`, `+44 (20) 7946-0958`).
+2. Three or more digit groups, 10 to 15 digits in total, each pair of groups separated by exactly
+   one space, dash or dot; the first group may be wrapped in parentheses followed by an optional
+   space (`415-555-0100`, `(415) 555-0100`, `415.555.0100`, `98765 43 210`).
+
+A match must not touch a letter, digit, `#` or `_` on either side. Not phone numbers, kept as they
+are: a bare run of digits of any length (`4155550100`, `1234567`), dates (`2026-12-24`), decimals
+(`12.345678901234`), two-group numbers (`99999 99999`), and ids such as `#W2378156`.
+Known limit: an unformatted phone number without `+` is not scrubbed; use `--scrub-field` for
+fields that hold one.
+
+### Clarifications for step 5
+
+- `agree --json`: `{"labels": <count used>, "checks": [{"id", "labelled", "agree",
+  "check_fail_human_pass", "check_pass_human_fail"}]}`, checks sorted by id. When one target and
+  check has several labels, the latest line wins. A label whose target has no result for that check
+  is not counted. With `--graded FILE`, a trace not listed in a check's `failed_traces` counts as
+  passed by that check. `agree` with neither `--run` nor `--graded` exits 2.
+- `label` checks the target's shape only, not that it exists.
+- `triage` refusals (unknown run, task or trial; a passing trial; an error-only trial) exit 2 and
+  write nothing. Triaging an already triaged trial replaces the bucket.
+- `show` exits 0 when every failed trial is withheld. Held-out status is read from the current task
+  file. `show --json`: `{"run_id", "trials": [...], "withheld": <count>}`.
+- `tasks split`: within a tag group of n active tasks not in `regression`, exactly
+  `floor(n * fraction + 0.5)` become `held_out` and the rest `tune`. Retired and `regression` tasks
+  are not touched. One changelog line per task whose split changed, action `split`. A fraction
+  outside 0 to 1 exits 2.
+- `tasks health --json`: `{"set_version", "runs": <count>, "tasks": [{"id", "split", "graded",
+  "passed", "flags": [...]}]}`. Only complete runs of the current set version count. `always_pass`
+  and `always_fail` both need graded trials in at least 2 such runs.
+- `tasks graduate` exits 0 and writes no changelog line when nothing qualifies; otherwise one
+  changelog line per moved task, action `graduate`.
+- A split or graduate changes task files, so the set version changes and earlier runs no longer
+  count for `health` or the noise floor. This is intended: scores are tied to the exact set.
+- A judge response without `reason` is valid; the stored reason is the empty string.

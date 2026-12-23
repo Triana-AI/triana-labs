@@ -191,3 +191,79 @@ def files_under(root: str | Path) -> list[str]:
     if not r.exists():
         return []
     return sorted(str(p.relative_to(r)) for p in r.rglob("*") if p.is_file())
+
+
+# ------------------------------------------------------------ step 5 helpers
+
+
+def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    """Rows of a .jsonl file (empty list when the file does not exist)."""
+    p = Path(path)
+    if not p.exists():
+        return []
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x]
+
+
+def trial_rows(set_dir: str | Path, run_id: str) -> list[dict[str, Any]]:
+    return read_jsonl(Path(set_dir) / "runs" / run_id / "trials.jsonl")
+
+
+def error_rows(set_dir: str | Path, run_id: str) -> list[dict[str, Any]]:
+    return read_jsonl(Path(set_dir) / "runs" / run_id / "errors.jsonl")
+
+
+def seed_tasks(set_dir: Path, work: Path, *tasks: dict[str, Any]) -> None:
+    for t in tasks:
+        r = add_task(set_dir, work, t)
+        assert r.returncode == 0, r.stderr
+
+
+def stored_tasks(set_dir: str | Path) -> dict[str, dict[str, Any]]:
+    """Every stored task file, by id (read straight from `tasks/`)."""
+    root = Path(set_dir) / "tasks"
+    return {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(root.glob("*.json"))}
+
+
+def independent_set_version(set_dir: str | Path) -> str:
+    """Set version recomputed from the stored files, following SPEC section 4."""
+    import hashlib
+
+    active = [t for t in stored_tasks(set_dir).values() if t["status"] == "active"]
+    active.sort(key=lambda t: t["id"])
+    text = "\n".join(json.dumps(t, sort_keys=True, separators=(",", ":")) for t in active)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def scripted_agent(
+    tmp_path: Path, name: str, replies: dict[str, str], default: str = "sorry"
+) -> Path:
+    """A stub agent whose reply text is fixed per `"<task_id>/<trial>"`."""
+    body = (
+        f"replies = {replies!r}\n"
+        "tid, trial = req['trial_id'].split('/')[-2:]\n"
+        f"print(json.dumps({{'reply': replies.get(tid + '/' + trial, {default!r})}}))"
+    )
+    return write_agent(tmp_path, name, body)
+
+
+def planned_run(
+    tmp_path: Path,
+    set_dir: Path,
+    run_id: str,
+    outcomes: dict[str, list[str]],
+    *,
+    k: int | None = None,
+    label: str = "v1",
+    extra: tuple[str, ...] = (),
+) -> CliResult:
+    """Run the stub agent so each task's trials follow `outcomes` ("pass"/"fail"/"error")."""
+    k = k if k is not None else max(len(v) for v in outcomes.values())
+    plan = {f"{tid}/{i}": o for tid, os_ in outcomes.items() for i, o in enumerate(os_)}
+    agent = planned_agent(tmp_path, f"agent-{run_id}", plan)
+    r = cli(
+        "run", "--agent", agent_command(agent), "--k", str(k), "--label", label,
+        "--run-id", run_id, "--set", set_dir, *extra,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert (Path(set_dir) / "runs" / run_id / "manifest.json").exists()
+    return r
