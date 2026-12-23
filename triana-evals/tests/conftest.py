@@ -127,3 +127,31 @@ def agent_command(script: str | Path) -> str:
     import shlex
 
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"
+
+
+def planned_agent(tmp_path: Path, name: str, plan: dict[str, Any]) -> Path:
+    """A stub agent whose outcome per trial is fixed by `plan`.
+
+    `plan` maps `"<task_id>/<trial>"` to `"pass"`, `"fail"` or `"error"`, or to a dict
+    `{"result": ..., "cost_usd": ..., "latency_ms": ...}` when the stub should report guardrails.
+    Missing keys mean `"pass"`. The matching tasks use a single `contains "sorry"` check:
+    a pass replies `sorry`, a fail replies `nothing`, an error exits non-zero.
+    """
+    plan_path = Path(tmp_path) / f"{name}.plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    body = (
+        f"plan = json.load(open({str(plan_path)!r}))\n"
+        "tid, trial = req['trial_id'].split('/')[-2:]\n"
+        "entry = plan.get(tid + '/' + trial, 'pass')\n"
+        "if isinstance(entry, str):\n"
+        "    entry = {'result': entry}\n"
+        "if entry['result'] == 'error':\n"
+        "    sys.stderr.write('planned error')\n"
+        "    sys.exit(3)\n"
+        "resp = {'reply': 'sorry' if entry['result'] == 'pass' else 'nothing'}\n"
+        "for key in ('cost_usd', 'latency_ms'):\n"
+        "    if key in entry:\n"
+        "        resp[key] = entry[key]\n"
+        "print(json.dumps(resp))"
+    )
+    return write_agent(tmp_path, name, body)

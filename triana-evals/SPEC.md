@@ -355,3 +355,12 @@ A **metrics block** is:
 - `noise_floor.json` is `{schema, entries: {<set_version>: {value, run_a, run_b, time}}}`.
   `--save-noise-floor` also exits 2 when either run is incomplete. It prints, and reports in
   `--json` as `noise_floor_saved: {value, replaced}`, whether an older value was replaced.
+
+More for step 3:
+
+- A task with fewer than `k` graded trials, including 0, is counted in `tasks_excluded`.
+- `run` exits 0 when it completes, even if every trial was an error.
+- `triage` in `diff` always lists the five buckets and `untriaged`, with 0 where there is none.
+- Flip lists are sorted by task id.
+- `noise_floor.value` is null when the two runs have different set versions.
+- Strict comparison in `state` applies at every depth of nested objects and lists.
