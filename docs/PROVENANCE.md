@@ -89,3 +89,11 @@ implementation sources and cannot supersede `docs/PRODUCT.md`.
 If Akarsh later wants a specific Akarsh-authored Agentagon file to cross, add an
 explicit allowlist entry here before touching it. The entry must name the file
 and why its ownership is sufficiently established.
+
+## triana-evals (2026-12-24)
+
+`triana-evals/` was written new for this repository. It imports nothing from `triana-labs`,
+`triana-core` or `triana-backend` and copies no code from them or from Agentagon. Its `tau2` import
+adapter was written from the observed shape of tau2-bench result files; no tau2-bench code is
+included. Benchmark data used to test it (tau2-bench, MIT licence, commit `f8de30c`) is kept outside
+the repository.

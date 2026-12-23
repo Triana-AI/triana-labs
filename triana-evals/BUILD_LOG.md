@@ -146,3 +146,116 @@ exactly it is 0, and then any non-zero difference reads `outside`; the t interva
 is the safer guide. One real case showed this: a difference of -0.19 was `outside` while its
 interval, -0.40 to 0.02, included zero. Text output of `metrics` lists every task and is long for
 large sets.
+
+## Correction to steps 1 to 3 (2026-12-24)
+
+The entries above say the tests ran on Python 3.14 and 3.11. That was wrong: the project's default
+interpreter is 3.11.7, so both runs were on 3.11. From step 5 on, the second run is on Python
+3.13.14, and the interpreter version is printed as part of the gate.
+
+## Step 4: import with personal-data scrub, grade-traces (2026-12-24)
+
+**Built.** `scrub.py`, adapters `chat-jsonl` and `tau2`, commands `import` and `grade-traces`.
+
+**Roles.** Tests by an independent test author (Sonnet), frozen first: 59 of 81 failed for missing
+commands. Code by an independent implementation author (Opus). Verification by the orchestrator.
+
+**Verified.**
+
+| Check | Result |
+|---|---|
+| Step 4 tests | 81 of 81 pass before the phone redo; no test defect reported |
+| Import of an archived benchmark run (57 simulations) | 57 traces; 39 with reward 1.0, equal to a direct count |
+| Email addresses left after import, two real sources | 0 and 0 |
+| Import of 34 private conversations | 32 traces; the other 2 had no completed turn |
+| `grade-traces` with code checks on those 32 traces, no model call | 3 of 32 fail one check; a separate direct count gives the same 3 |
+
+**Defect the verifier found: the phone rule in the SPEC, not the code.** "7 or more digits" turned
+about 3,700 ten-digit product ids, about 1,400 order numbers and 23 dates into `[phone]`. That
+destroys the tool-call arguments checks read. Decision: a narrower rule (a leading `+`, or three or
+more digit groups of 10 to 15 digits in total). Redone test-first: a test author changed the scrub
+tests (14 failed against the old rule), then the implementation author fixed `scrub.py`.
+After the redo the same archive import has 0 `[phone]` marks and the private import has 0.
+
+**Against the spec.**
+
+| SPEC item | State |
+|---|---|
+| Section 8 scrub: email, phone (corrected rule), `--scrub-field` | Done and tested |
+| Adapters `chat-jsonl`, `tau2` | Done and tested |
+| `import`, `grade-traces` | Done and tested |
+
+**Known gaps.** An unformatted phone number without `+` is not scrubbed. Names and street addresses
+are not scrubbed at all; the scrub is a pattern filter, not a guarantee. A disk error half-way
+through an import leaves the files already written.
+
+## Step 5: judge, label, agree, show, triage, split, health, graduate (2026-12-24)
+
+**Built.** Commands `label`, `agree`, `show` (held-out failures withheld unless asked), `triage`,
+`tasks split`, `tasks health`, `tasks graduate`. The judge check from step 2 now has frozen tests.
+
+**Roles.** Tests by an independent test author (Sonnet), frozen first: 67 of 83 failed for missing
+commands; 16 judge tests already passed. Code by an independent implementation author (Opus), who
+reported no test defect. Verification by the orchestrator.
+
+**Verified.**
+
+| Check | Result |
+|---|---|
+| ruff, ruff format, mypy strict over the whole package | Clean |
+| Full suite on Python 3.11.7 and 3.13.14 | 367 of 367 pass on both |
+| Files changed by the implementation author | Only `src/triana_evals/` |
+| `triage` on two real failed trials, then `diff` | Bucket counts move from `untriaged 12` to `agent_gap 2, untriaged 10` |
+| `triage` with an unknown bucket | Refused, exit 2 |
+| `tasks split --held-out 0.3` on a 65-task set | 22 held out, 43 tune, 22 changelog lines; a second run with the same seed changes nothing |
+| `show` after the split | 4 failed trials withheld, with the flag to show them named |
+| `tasks health` on three real sets | Flags `always_pass`, `always_fail`, `half_pass` as expected (see step 6) |
+| `tasks graduate` on a copy of a set | 57 always-pass tasks moved to `regression`, one changelog line each |
+| `label` 12 judge verdicts by hand, then `agree` | 12 of 12 agree; 0 of either error kind |
+| `label` with grade `maybe` | Refused, exit 2 |
+
+**Against the spec.** Every row of the section 6 command table now exists and has frozen tests.
+Deferred, as decided before the build: the `user` socket and scenario tasks, a demo set, and
+adapters for hosted trace stores.
+
+**Known gaps.** A split or graduate changes the set version, so earlier runs stop counting for
+`health` and the noise floor (seen: 65 of 65 tasks read `never_run` right after a split). Split
+before the first runs. `agree` and `health` JSON shapes were fixed in the SPEC only after the tests
+were written, so their tests search the output more loosely than the others.
+
+## Step 6: three agents, free tests then paid tests (2026-12-24)
+
+Three different conversational agents were run through the same tool with no change to the tool's
+code between them (0 lines). Each agent needed only a wrapper command outside this repository.
+Wrapper and task-building code, all agents together: 808 lines. Tool: 2,899 lines.
+
+| Agent | Tasks x trials | Baseline 1 | Baseline 2 | Noise floor | Planted fault | Paired difference (95% interval) | Verdict |
+|---|---|---|---|---|---|---|---|
+| A: retail benchmark agent, live | 34 x 3 | 100 of 102 | 100 of 102 | 0.000 | policy text removed: 100 of 102 | 0.000 (-0.055 to 0.055) | inside |
+| A, second fault | 34 x 3 | same | same | 0.000 | forced second confirmation: 59 of 102 | -0.402 (-0.545 to -0.259) | outside |
+| B: tool-planning chat agent | 65 x 2 | 126 of 128 | 124 of 125 | 0.008 | sees first six words only: 112 of 124 | -0.078 (-0.144 to -0.012) | outside |
+| C: guarded help agent, model judge | 24 x 2 | 21 of 47 | 20 of 48 | 0.021 | evidence withheld: 10 of 37 | -0.190 (-0.400 to 0.019) | outside, but the interval includes zero |
+
+Free tests (no model call):
+
+| Test | Result |
+|---|---|
+| Replay of agent A's archived run through a no-model socket | 39 of 57, equal to the recorded number |
+| Action checks against the benchmark's own reward, 56 archived tasks | Agree on 44 of 56; 11 pass the reward but fail an action check; 1 the reverse |
+| `grade-traces` on 32 private agent C conversations, code checks only | 3 of 32 fail; confirmed by a separate count |
+
+What the tests showed about the tool:
+
+1. A task set can be blind to a change. Removing the policy changed nothing in 102 trials because
+   each task was cut after the customer had confirmed. `tasks health` flags it: 15 of 34 tasks are
+   `always_pass`. Passing scores on such a set say little.
+2. Errors stayed out of the pass rate on real failures: 11 output-limit failures in the agent C
+   fault run and 2 to 6 invalid-model-response failures per agent B run were error rows, not fails.
+3. Exact-argument action checks are stricter than the benchmark's end-state reward (11 of 56 tasks
+   reach the right end state by other calls). `agree` exists to measure that gap before trusting a check.
+4. The single-pair noise floor is weak evidence (see step 3 gaps). The interval is the safer guide.
+5. The low agent C baseline is the agent not stating the expected facts, not judge error, on the
+   12 verdicts checked (12 of 12 agree). Twelve is a small sample, labelled by a model, not a person.
+
+Model spend for all of step 6: 0.90 USD of a 2 USD limit. Raw runs, wrappers and private traces
+stay outside this repository.

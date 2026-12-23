@@ -1,0 +1,39 @@
+# Triana Evals
+
+A small command-line tool that runs evals on conversational agents and keeps the eval task set
+honest over time. Plain code: it makes no model calls of its own. Your agent and, if you want one,
+your judge are shell commands that read one JSON object on stdin and print one on stdout.
+
+`SPEC.md` is the contract. `BUILD_LOG.md` records what was built, verified and redone at each step.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `tasks add / edit / retire / list` | Maintain the task set; every change gets a changelog line and a new set version |
+| `tasks split / health / graduate` | Hold tasks out, flag always-pass / always-fail / flaky tasks, move settled tasks to the regression split |
+| `run`, `run --resume` | Run each task k times through the agent command; save one row per trial; errors are never counted as pass or fail |
+| `metrics` | Pass rate with numerator and denominator, pass@k, pass^k, interval, cost, latency, turns |
+| `diff A B` | Paired difference, flips, noise-floor verdict, failures by triage bucket |
+| `import` | Turn an export into trace files, scrubbing emails and phone numbers first |
+| `grade-traces` | Apply checks to imported traces without calling an agent |
+| `label`, `agree` | Record human grades and measure how often each check agrees with them |
+| `show`, `triage` | Read failed trials (held-out ones withheld) and file each under a cause |
+
+## Try it
+
+```sh
+uv sync
+uv run triana-evals tasks add task.json --reason "first task" --set ./myset
+uv run triana-evals run --set ./myset --agent "./my_agent.sh" --k 3 --label v1 --run-id v1-a
+uv run triana-evals metrics v1-a --set ./myset
+```
+
+## Checks before a commit
+
+```sh
+uv run ruff check . && uv run ruff format --check . && uv run mypy src && uv run pytest -q
+uv run --python 3.13 pytest -q
+```
+
+Real traces, model outputs and credentials never go in this repository.
