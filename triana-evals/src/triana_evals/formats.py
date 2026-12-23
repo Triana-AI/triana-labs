@@ -1,0 +1,297 @@
+"""File formats (SPEC section 4) and canonical JSON helpers."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated, Any, Final, Literal, TypeVar
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
+
+SCHEMA: Final = "triana-evals/1"
+TASK_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]*$"
+
+Schema = Literal["triana-evals/1"]
+Scope = Literal["reply", "conversation"]
+Split = Literal["tune", "held_out", "regression"]
+Status = Literal["active", "retired"]
+Grade = Literal["pass", "fail"]
+TriageBucket = Literal["agent_gap", "grader_disagreement", "harness", "bad_task", "chance"]
+ChangelogAction = Literal["add", "edit", "retire", "graduate", "split"]
+
+
+class InputError(Exception):
+    """Bad input from the user: the CLI reports it on one line and exits 2."""
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, serialize_by_alias=True)
+
+
+class OmitNoneModel(Model):
+    """A model whose unset optional fields are left out of its JSON form."""
+
+    @model_serializer(mode="wrap")
+    def _omit_none(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        return {key: value for key, value in data.items() if value is not None}
+
+
+class ToolCall(Model):
+    name: str
+    arguments: dict[str, Any]
+    result: Any = None
+
+
+class Message(OmitNoneModel):
+    role: Literal["user", "assistant", "tool", "system"]
+    text: str
+    tool_calls: list[ToolCall] = []
+    time: str | None = None
+
+
+class CheckBase(OmitNoneModel):
+    id: str = Field(min_length=1)
+    scope: Scope = "reply"
+
+
+class ContainsCheck(CheckBase):
+    kind: Literal["contains"]
+    value: str
+    case_sensitive: bool | None = None
+
+
+class NotContainsCheck(CheckBase):
+    kind: Literal["not_contains"]
+    value: str
+    case_sensitive: bool | None = None
+
+
+class RegexCheck(CheckBase):
+    kind: Literal["regex"]
+    pattern: str
+
+
+class ToolCalledCheck(CheckBase):
+    kind: Literal["tool_called"]
+    name: str
+    arguments: dict[str, Any] | None = None
+    times: NonNegativeInt | None = None
+
+
+class ToolNotCalledCheck(CheckBase):
+    kind: Literal["tool_not_called"]
+    name: str
+
+
+class ToolOrderCheck(CheckBase):
+    kind: Literal["tool_order"]
+    names: list[str]
+
+
+class MaxTurnsCheck(CheckBase):
+    kind: Literal["max_turns"]
+    value: NonNegativeInt
+
+
+class StateCheck(CheckBase):
+    kind: Literal["state"]
+    expect: dict[str, Any]
+
+
+class JudgeCheck(CheckBase):
+    kind: Literal["judge"]
+    question: str
+
+
+Check = Annotated[
+    ContainsCheck
+    | NotContainsCheck
+    | RegexCheck
+    | ToolCalledCheck
+    | ToolNotCalledCheck
+    | ToolOrderCheck
+    | MaxTurnsCheck
+    | StateCheck
+    | JudgeCheck,
+    Field(discriminator="kind"),
+]
+
+
+class Task(Model):
+    schema_: Schema = Field(alias="schema")
+    id: str = Field(pattern=TASK_ID_PATTERN)
+    kind: Literal["replay", "scenario"]
+    conversation: list[Message] | None = None
+    scenario: dict[str, Any] | None = None
+    context: dict[str, Any] | None = None
+    checks: list[Check] = Field(min_length=1)
+    tags: list[str] = []
+    split: Split = "tune"
+    source_trace: str | None = None
+    status: Status = "active"
+
+    @model_validator(mode="after")
+    def _check_shape(self) -> Task:
+        if self.kind == "replay":
+            if self.scenario is not None:
+                raise ValueError("a replay task must not have a scenario")
+            if not self.conversation or self.conversation[-1].role != "user":
+                raise ValueError("a replay task needs a conversation whose last message is user")
+        elif self.scenario is None:
+            raise ValueError("a scenario task needs a scenario object")
+        elif self.conversation:
+            raise ValueError("a scenario task must not have a conversation")
+        ids = [check.id for check in self.checks]
+        duplicates = sorted({check_id for check_id in ids if ids.count(check_id) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate check ids: {', '.join(duplicates)}")
+        return self
+
+
+class Trace(Model):
+    schema_: Schema = Field(alias="schema")
+    id: str
+    messages: list[Message]
+    source: str
+    scrubbed: bool
+    meta: dict[str, Any] | None = None
+
+
+class CheckResult(Model):
+    id: str
+    result: Grade
+    reason: str | None
+
+
+class TrialRow(Model):
+    schema_: Schema = Field(alias="schema")
+    run_id: str
+    task_id: str
+    trial: NonNegativeInt
+    grade: Grade
+    checks: list[CheckResult]
+    cost_usd: float | None
+    latency_ms: float | None
+    turns: NonNegativeInt | None
+    triage: TriageBucket | None
+
+
+class ErrorRow(Model):
+    schema_: Schema = Field(alias="schema")
+    run_id: str
+    task_id: str
+    trial: NonNegativeInt
+    reason: str
+    detail: str
+
+
+class SocketRef(Model):
+    command: str
+    identity: str = Field(pattern=r"^[0-9a-f]{12}$")
+
+
+class Sockets(Model):
+    agent: SocketRef | None
+    judge: SocketRef | None
+    user: SocketRef | None
+
+
+class RunManifest(Model):
+    schema_: Schema = Field(alias="schema")
+    run_id: str
+    set_version: str
+    agent_label: str
+    git_commit: str | None
+    sockets: Sockets
+    k: PositiveInt
+    note: str | None
+    task_ids: list[str]
+    started_at: str
+    ended_at: str | None
+    status: Literal["running", "complete"]
+
+
+class ChangelogLine(Model):
+    schema_: Schema = Field(alias="schema")
+    time: str
+    task_id: str
+    action: ChangelogAction
+    reason: str = Field(min_length=1)
+    set_version_before: str
+    set_version_after: str
+
+
+class Label(Model):
+    schema_: Schema = Field(alias="schema")
+    target: str = Field(pattern=r"^(trace:.+|[^/]+/[^/]+/[0-9]+)$")
+    check_id: str
+    grade: Grade
+    who: str
+    time: str
+
+
+M = TypeVar("M", bound=Model)
+
+
+def to_data(model: Model) -> dict[str, Any]:
+    """The JSON form of a model, with every key under its file name."""
+    data: dict[str, Any] = model.model_dump(mode="json")
+    return data
+
+
+def compact_json(obj: Any) -> str:
+    """Canonical one-line JSON: sorted keys, no whitespace. Used for hashing and .jsonl lines."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def file_json(obj: Any) -> str:
+    """The text of a .json file: sorted keys, indented, one trailing newline."""
+    return json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def read_json_object(path: Path) -> dict[str, Any]:
+    """Read a JSON file that must hold one object; raise InputError naming the problem."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InputError(f"{path}: cannot read file: {exc}") from exc
+    try:
+        data = json.loads(text, parse_constant=_reject_constant)
+    except ValueError as exc:
+        raise InputError(f"{path}: malformed JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise InputError(f"{path}: expected a JSON object")
+    return data
+
+
+def parse_model(model_type: type[M], data: dict[str, Any], where: str) -> M:
+    """Validate data against a file model; raise InputError with a one-line message."""
+    if data.get("schema") != SCHEMA:
+        raise InputError(f"{where}: schema must be {SCHEMA!r}, got {data.get('schema')!r}")
+    try:
+        return model_type.model_validate(data)
+    except ValidationError as exc:
+        raise InputError(f"{where}: {describe_validation_error(exc)}") from exc
+
+
+def describe_validation_error(exc: ValidationError) -> str:
+    problems = []
+    for error in exc.errors():
+        location = ".".join(str(part) for part in error["loc"])
+        problems.append(f"{location}: {error['msg']}" if location else error["msg"])
+    return "; ".join(problems)

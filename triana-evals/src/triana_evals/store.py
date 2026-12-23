@@ -1,0 +1,128 @@
+"""The eval set on disk: tasks, set version and changelog (SPEC sections 3 and 4)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from triana_evals.formats import (
+    SCHEMA,
+    ChangelogLine,
+    InputError,
+    Task,
+    compact_json,
+    file_json,
+    parse_model,
+    read_json_object,
+    to_data,
+)
+
+CHANGELOG = "CHANGELOG.jsonl"
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def tasks_dir(set_dir: Path) -> Path:
+    return set_dir / "tasks"
+
+
+def task_path(set_dir: Path, task_id: str) -> Path:
+    return tasks_dir(set_dir) / f"{task_id}.json"
+
+
+def read_task_file(path: Path) -> Task:
+    return parse_model(Task, read_json_object(path), str(path))
+
+
+def load_tasks(set_dir: Path) -> list[Task]:
+    """Every task in the set, sorted by id. A missing set directory is an empty set."""
+    directory = tasks_dir(set_dir)
+    if not directory.is_dir():
+        return []
+    tasks = []
+    for path in sorted(directory.glob("*.json")):
+        task = read_task_file(path)
+        if task.id != path.stem:
+            raise InputError(f"{path}: file name does not match task id {task.id!r}")
+        tasks.append(task)
+    return sorted(tasks, key=lambda task: task.id)
+
+
+def set_version(tasks: list[Task]) -> str:
+    """SHA-256 prefix over the canonical JSON of the active tasks, sorted by id."""
+    active = sorted((task for task in tasks if task.status == "active"), key=lambda t: t.id)
+    text = "\n".join(compact_json(to_data(task)) for task in active)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def add_task(set_dir: Path, task: Task, reason: str) -> ChangelogLine:
+    tasks = load_tasks(set_dir)
+    if any(existing.id == task.id for existing in tasks):
+        raise InputError(f"task {task.id!r} already exists")
+    return _commit(set_dir, tasks, task, "add", reason)
+
+
+def edit_task(set_dir: Path, task: Task, reason: str) -> ChangelogLine:
+    tasks = load_tasks(set_dir)
+    _find(tasks, task.id)
+    return _commit(set_dir, tasks, task, "edit", reason)
+
+
+def retire_task(set_dir: Path, task_id: str, reason: str) -> ChangelogLine:
+    tasks = load_tasks(set_dir)
+    task = _find(tasks, task_id)
+    if task.status == "retired":
+        raise InputError(f"task {task_id!r} is already retired")
+    return _commit(set_dir, tasks, task.model_copy(update={"status": "retired"}), "retire", reason)
+
+
+def _find(tasks: list[Task], task_id: str) -> Task:
+    for task in tasks:
+        if task.id == task_id:
+            return task
+    raise InputError(f"no task with id {task_id!r}")
+
+
+def _commit(
+    set_dir: Path,
+    tasks: list[Task],
+    new_task: Task,
+    action: Literal["add", "edit", "retire"],
+    reason: str,
+) -> ChangelogLine:
+    """Validate the change fully, then write the task file and append the changelog line."""
+    if not reason.strip():
+        raise InputError("--reason must not be empty")
+    after = [task for task in tasks if task.id != new_task.id] + [new_task]
+    line = ChangelogLine(
+        schema=SCHEMA,
+        time=utc_now(),
+        task_id=new_task.id,
+        action=action,
+        reason=reason,
+        set_version_before=set_version(tasks),
+        set_version_after=set_version(after),
+    )
+    tasks_dir(set_dir).mkdir(parents=True, exist_ok=True)
+    _write_atomic(task_path(set_dir, new_task.id), file_json(to_data(new_task)))
+    with (set_dir / CHANGELOG).open("a", encoding="utf-8") as changelog:
+        changelog.write(compact_json(to_data(line)) + "\n")
+    return line
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write via a temporary file in the same directory, then rename over the target."""
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
