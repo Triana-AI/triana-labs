@@ -364,3 +364,24 @@ More for step 3:
 - Flip lists are sorted by task id.
 - `noise_floor.value` is null when the two runs have different set versions.
 - Strict comparison in `state` applies at every depth of nested objects and lists.
+
+### Clarifications for `import` and `grade-traces` (step 4)
+
+- `import` creates `--out` when missing. Importing an id that already exists there overwrites that
+  file. Two conversations with the same id in one import exit 2 and write nothing.
+- `import --json` prints `{"adapter", "out", "traces": <count>, "ids": [...]}`; `source` in each
+  trace is `<adapter>:<input path>`.
+- `chat-jsonl`: blank lines are skipped; `line-<n>` counts lines from 1; a message with neither
+  `content` nor `text` is malformed.
+- `tau2`: unknown fields on simulations and messages are ignored. A null or missing `content`
+  becomes the empty string. The `tool` message's own `id` names the call it answers; its `content`
+  is kept as a plain string in `result`. A `tool` message with no matching call is malformed.
+- Scrub order: emails first, then phones. Message `meta` values are scrubbed only by
+  `--scrub-field`. There is no switch to turn scrubbing off.
+- `grade-traces` exits 0 when it ran, whatever the failure rate. A `judge` check without `--judge`
+  gives that check the result `error` on every trace (counted apart, never as pass or fail). An
+  empty or missing traces directory exits 2. Only `*.json` files in the directory are read.
+- `grade-traces --json` and the `--out` file hold
+  `{"schema", "traces": <count>, "checks": [{"id", "graded", "failed", "errors", "failed_traces": [...]}],
+  "overall": {"graded", "failed"}}`, where `overall` counts traces that failed at least one check
+  over traces with at least one graded check.

@@ -155,3 +155,39 @@ def planned_agent(tmp_path: Path, name: str, plan: dict[str, Any]) -> Path:
         "print(json.dumps(resp))"
     )
     return write_agent(tmp_path, name, body)
+
+
+def write_jsonl(path: str | Path, rows: list[Any]) -> Path:
+    """Write one JSON value per line. Rows that are already strings are written as given."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines = [r if isinstance(r, str) else json.dumps(r) for r in rows]
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
+def make_message(
+    role: str, text: str, tool_calls: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    return {"role": role, "text": text, "tool_calls": tool_calls or []}
+
+
+def make_trace(trace_id: str, messages: list[dict[str, Any]], **overrides: Any) -> dict[str, Any]:
+    """A valid trace dict, as the product stores it."""
+    trace: dict[str, Any] = {
+        "schema": SCHEMA,
+        "id": trace_id,
+        "messages": messages,
+        "source": "test",
+        "scrubbed": True,
+    }
+    trace.update(copy.deepcopy(overrides))
+    return trace
+
+
+def files_under(root: str | Path) -> list[str]:
+    """Relative paths of every file under `root` (empty when it does not exist)."""
+    r = Path(root)
+    if not r.exists():
+        return []
+    return sorted(str(p.relative_to(r)) for p in r.rglob("*") if p.is_file())
