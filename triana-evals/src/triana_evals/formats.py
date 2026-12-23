@@ -287,6 +287,28 @@ class Label(Model):
     time: str
 
 
+class GradedCheck(Model):
+    id: str
+    graded: NonNegativeInt
+    failed: NonNegativeInt
+    errors: NonNegativeInt
+    failed_traces: list[str]
+
+
+class GradedOverall(Model):
+    graded: NonNegativeInt
+    failed: NonNegativeInt
+
+
+class GradedFile(Model):
+    """The output file of `grade-traces` (SPEC section 10, step 4), read back by `agree`."""
+
+    schema_: Schema = Field(alias="schema")
+    traces: NonNegativeInt
+    checks: list[GradedCheck]
+    overall: GradedOverall
+
+
 M = TypeVar("M", bound=Model)
 
 

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Final, get_args
 
 from triana_evals import store
 from triana_evals.checks import Evidence, count_turns, evaluate
@@ -26,6 +25,7 @@ from triana_evals.formats import (
     Split,
     Task,
     Transcript,
+    TriageBucket,
     TrialRow,
     compact_json,
     file_json,
@@ -41,6 +41,7 @@ MANIFEST = "manifest.json"
 TRIALS = "trials.jsonl"
 ERRORS = "errors.jsonl"
 TRANSCRIPTS = "transcripts"
+BUCKETS: Final[tuple[TriageBucket, ...]] = get_args(TriageBucket)
 
 
 @dataclass(frozen=True)
@@ -275,29 +276,74 @@ def load_run(set_dir: Path, run_id: str) -> RunData:
 
 
 def read_trial_rows(directory: Path) -> list[TrialRow]:
-    return [parse_model(TrialRow, data, where) for data, where in _read_jsonl(directory / TRIALS)]
+    return [
+        parse_model(TrialRow, data, where) for data, where in store.read_jsonl(directory / TRIALS)
+    ]
 
 
 def read_error_rows(directory: Path) -> list[ErrorRow]:
-    return [parse_model(ErrorRow, data, where) for data, where in _read_jsonl(directory / ERRORS)]
+    return [
+        parse_model(ErrorRow, data, where) for data, where in store.read_jsonl(directory / ERRORS)
+    ]
 
 
-def _read_jsonl(path: Path) -> list[tuple[dict[str, Any], str]]:
-    if not path.exists():
+def load_runs(set_dir: Path) -> list[RunData]:
+    """Every saved run of the set, sorted by run id. A set without runs has none."""
+    root = set_dir / "runs"
+    if not root.is_dir():
         return []
-    rows = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line:
-            continue
-        where = f"{path}:{number}"
-        try:
-            data = json.loads(line)
-        except ValueError as exc:
-            raise InputError(f"{where}: malformed JSON line: {exc}") from exc
-        if not isinstance(data, dict):
-            raise InputError(f"{where}: expected a JSON object")
-        rows.append((data, where))
-    return rows
+    return [load_run(set_dir, path.name) for path in sorted(root.iterdir()) if path.is_dir()]
+
+
+def read_transcript(set_dir: Path, run_id: str, task_id: str, trial: int) -> Transcript:
+    path = run_dir(set_dir, run_id) / TRANSCRIPTS / f"{task_id}__{trial}.json"
+    if not path.is_file():
+        raise InputError(f"run {run_id!r} has no transcript for {task_id} trial {trial}: {path}")
+    return parse_model(Transcript, read_json_object(path), str(path))
+
+
+def parse_trial(text: str) -> int:
+    """A trial number as given on the command line: a non-negative integer."""
+    if not text.isascii() or not text.isdigit():
+        raise InputError(f"trial must be a non-negative integer, got {text!r}")
+    return int(text)
+
+
+def parse_bucket(text: str) -> TriageBucket:
+    for bucket in BUCKETS:
+        if bucket == text:
+            return bucket
+    raise InputError(f"unknown triage bucket {text!r}; use one of {', '.join(BUCKETS)}")
+
+
+def set_triage(
+    set_dir: Path, run_id: str, task_id: str, trial: int, bucket: TriageBucket
+) -> TrialRow:
+    """Record a bucket on one failed trial row. The only rewrite of `trials.jsonl`: every other
+    line is kept byte for byte, and the file is replaced atomically. Refusals write nothing."""
+    run = load_run(set_dir, run_id)
+    path = run_dir(set_dir, run_id) / TRIALS
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    rows = store.parse_jsonl_lines(lines, path)
+    matches = [
+        (number, parse_model(TrialRow, data, where))
+        for number, data, where in rows
+        if data.get("task_id") == task_id and data.get("trial") == trial
+    ]
+    target = f"{run_id}/{task_id}/{trial}"
+    if not matches:
+        if any(row.task_id == task_id and row.trial == trial for row in run.errors):
+            raise InputError(f"{target} has only an error row; only failed trial rows are triaged")
+        raise InputError(f"run {run_id!r} has no trial row for task {task_id!r} trial {trial}")
+    if len(matches) > 1:
+        raise InputError(f"{path}: {target} has {len(matches)} trial rows; expected one")
+    number, row = matches[0]
+    if row.grade != "fail":
+        raise InputError(f"{target} passed; only failed trials are triaged")
+    updated = row.model_copy(update={"triage": bucket})
+    lines[number - 1] = compact_json(to_data(updated))
+    store.write_atomic(path, "\n".join(lines) + "\n")
+    return updated
 
 
 def summarize(run_id: str, directory: Path) -> Summary:

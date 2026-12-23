@@ -308,3 +308,86 @@ def side(run: RunData, shared: set[str], splits: Mapping[str, Split]) -> dict[st
         "overall": block(run, shared),
         "splits": split_blocks(run, shared, splits),
     }
+
+
+# ------------------------------------------------------------ task health
+
+
+HEALTH_FLAGS: Final = ("always_pass", "half_pass", "never_run", "always_fail")
+MIN_RUNS_FOR_ALWAYS: Final = 2
+MIN_TRIALS_FOR_HALF: Final = 4
+
+
+def health_flags(graded: int, passed: int, runs_graded: int) -> list[str]:
+    """Flags of one task (SPEC sections 6 and 10). `runs_graded` counts the runs in which the
+    task has at least one graded trial. The half-pass band 0.3 to 0.7 is checked in integers so
+    that 3 of 10 and 7 of 10 are inside it exactly."""
+    flags = []
+    if graded and passed == graded and runs_graded >= MIN_RUNS_FOR_ALWAYS:
+        flags.append("always_pass")
+    if graded >= MIN_TRIALS_FOR_HALF and 3 * graded <= 10 * passed <= 7 * graded:
+        flags.append("half_pass")
+    if graded == 0:
+        flags.append("never_run")
+    if graded and passed == 0 and runs_graded >= MIN_RUNS_FOR_ALWAYS:
+        flags.append("always_fail")
+    return flags
+
+
+def task_health(tasks: Mapping[str, Split], runs: list[RunData]) -> list[dict[str, Any]]:
+    """`tasks health` rows for the given tasks (id to split), over the given runs, sorted by id.
+
+    The caller passes only the complete runs of the current set version."""
+    rows = []
+    for task_id in sorted(tasks):
+        graded = passed = runs_graded = 0
+        for run in runs:
+            trials = [row for row in run.trials if row.task_id == task_id]
+            graded += len(trials)
+            passed += sum(1 for row in trials if row.grade == "pass")
+            runs_graded += 1 if trials else 0
+        rows.append(
+            {
+                "id": task_id,
+                "split": tasks[task_id],
+                "graded": graded,
+                "passed": passed,
+                "flags": health_flags(graded, passed, runs_graded),
+            }
+        )
+    return rows
+
+
+# ------------------------------------------------------------ agreement with human labels
+
+
+def agreement(
+    labels: Iterable[tuple[str, str, str]],
+    results: Mapping[tuple[str, str], str],
+    check_ids: Iterable[str],
+) -> dict[str, Any]:
+    """`agree --json` (SPEC sections 6 and 10).
+
+    `labels` are (target, check id, human grade) in file order; the latest one per target and
+    check wins. `results` maps (target, check id) to the check's own `pass` or `fail`; a label with
+    no result there is not counted. Every id in `check_ids` is listed, labelled or not.
+    """
+    latest: dict[tuple[str, str], str] = {}
+    for target, check_id, grade in labels:
+        latest[(target, check_id)] = grade
+    counted = {key: grade for key, grade in latest.items() if key in results}
+    kinds = ("labelled", "agree", "check_fail_human_pass", "check_pass_human_fail")
+    ids = {*check_ids, *(check_id for _, check_id in counted)}
+    counts = {check_id: dict.fromkeys(kinds, 0) for check_id in ids}
+    for key, human in counted.items():
+        tally = counts[key[1]]
+        check = results[key]
+        tally["labelled"] += 1
+        if check == human:
+            tally["agree"] += 1
+        elif check == "fail":
+            tally["check_fail_human_pass"] += 1
+        else:
+            tally["check_pass_human_fail"] += 1
+    rows = [{"id": check_id, **counts[check_id]} for check_id in sorted(ids)]
+    return {"labels": len(counted), "checks": rows}

@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
+import random
 import re
 import tempfile
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from triana_evals.formats import (
     SCHEMA,
+    ChangelogAction,
     ChangelogLine,
     InputError,
+    Label,
     NoiseFloorEntry,
     NoiseFloorFile,
+    Split,
     Task,
     Trace,
     compact_json,
@@ -27,6 +34,7 @@ from triana_evals.formats import (
 
 CHANGELOG = "CHANGELOG.jsonl"
 NOISE_FLOOR = "noise_floor.json"
+LABELS = "labels.jsonl"
 
 
 def utc_now() -> str:
@@ -87,6 +95,56 @@ def retire_task(set_dir: Path, task_id: str, reason: str) -> ChangelogLine:
     return _commit(set_dir, tasks, task.model_copy(update={"status": "retired"}), "retire", reason)
 
 
+def change_splits(
+    set_dir: Path,
+    new_splits: Mapping[str, Split],
+    action: Literal["split", "graduate"],
+    reason: str,
+) -> list[ChangelogLine]:
+    """Give tasks a new split, in id order: one task file and one changelog line per task whose
+    split really changes. Each line's versions chain on from the line before it."""
+    _check_reason(reason)
+    tasks = load_tasks(set_dir)
+    lines = []
+    for task_id in sorted(new_splits):
+        task = _find(tasks, task_id)
+        if task.split == new_splits[task_id]:
+            continue
+        changed = task.model_copy(update={"split": new_splits[task_id]})
+        lines.append(_commit(set_dir, tasks, changed, action, reason))
+        tasks = [changed if t.id == task_id else t for t in tasks]
+    return lines
+
+
+def held_out_assignment(tasks: list[Task], fraction: float, seed: int) -> dict[str, Split]:
+    """`tasks split` (SPEC sections 6 and 10). Pure: reads only ids, tags, split and status.
+
+    Active tasks not in `regression` are grouped by their sorted tags joined by a comma. In a
+    group of n tasks, exactly floor(n * fraction + 0.5) become `held_out`, chosen by a shuffle of
+    the sorted ids with one generator seeded by `seed`; groups are visited in sorted key order.
+    """
+    if not 0 <= fraction <= 1:
+        raise InputError(f"--held-out must be from 0 to 1, got {fraction}")
+    groups: dict[str, list[str]] = {}
+    for task in tasks:
+        if task.status == "active" and task.split != "regression":
+            groups.setdefault(",".join(sorted(task.tags)), []).append(task.id)
+    generator = random.Random(seed)
+    result: dict[str, Split] = {}
+    for key in sorted(groups):
+        ids = sorted(groups[key])
+        generator.shuffle(ids)
+        held = math.floor(len(ids) * fraction + 0.5)
+        for position, task_id in enumerate(ids):
+            result[task_id] = "held_out" if position < held else "tune"
+    return result
+
+
+def _check_reason(reason: str) -> None:
+    if not reason.strip():
+        raise InputError("--reason must not be empty")
+
+
 def _find(tasks: list[Task], task_id: str) -> Task:
     for task in tasks:
         if task.id == task_id:
@@ -98,12 +156,11 @@ def _commit(
     set_dir: Path,
     tasks: list[Task],
     new_task: Task,
-    action: Literal["add", "edit", "retire"],
+    action: ChangelogAction,
     reason: str,
 ) -> ChangelogLine:
     """Validate the change fully, then write the task file and append the changelog line."""
-    if not reason.strip():
-        raise InputError("--reason must not be empty")
+    _check_reason(reason)
     after = [task for task in tasks if task.id != new_task.id] + [new_task]
     line = ChangelogLine(
         schema=SCHEMA,
@@ -193,3 +250,40 @@ def save_noise_floor(set_dir: Path, version: str, entry: NoiseFloorEntry) -> boo
     set_dir.mkdir(parents=True, exist_ok=True)
     write_atomic(set_dir / NOISE_FLOOR, file_json(to_data(updated)))
     return replaced
+
+
+def append_label(set_dir: Path, label: Label) -> None:
+    """Append one line to `labels.jsonl` (append-only), creating the set directory if needed."""
+    set_dir.mkdir(parents=True, exist_ok=True)
+    with (set_dir / LABELS).open("a", encoding="utf-8") as handle:
+        handle.write(compact_json(to_data(label)) + "\n")
+
+
+def load_labels(set_dir: Path) -> list[Label]:
+    """Every label in file order; a missing file holds none."""
+    return [parse_model(Label, data, where) for data, where in read_jsonl(set_dir / LABELS)]
+
+
+def read_jsonl(path: Path) -> list[tuple[dict[str, Any], str]]:
+    """The objects of a .jsonl file with `<path>:<line>` for messages. Blank lines are skipped."""
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [(data, where) for _, data, where in parse_jsonl_lines(lines, path)]
+
+
+def parse_jsonl_lines(lines: list[str], path: Path) -> list[tuple[int, dict[str, Any], str]]:
+    """Each non-blank line parsed as one JSON object: (line number from 1, object, location)."""
+    rows = []
+    for number, line in enumerate(lines, start=1):
+        if not line:
+            continue
+        where = f"{path}:{number}"
+        try:
+            data = json.loads(line)
+        except ValueError as exc:
+            raise InputError(f"{where}: malformed JSON line: {exc}") from exc
+        if not isinstance(data, dict):
+            raise InputError(f"{where}: expected a JSON object")
+        rows.append((number, data, where))
+    return rows

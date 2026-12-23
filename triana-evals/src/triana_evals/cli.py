@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -19,13 +19,19 @@ from triana_evals.formats import (
     SCHEMA,
     ChangelogLine,
     Check,
+    Grade,
+    GradedFile,
     InputError,
+    Label,
     NoiseFloorEntry,
     Split,
     Trace,
     describe_validation_error,
     file_json,
+    parse_model,
     read_json,
+    read_json_object,
+    to_data,
 )
 from triana_evals.metrics import RunData
 from triana_evals.sockets import Socket
@@ -62,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_run_command(commands)
     add_metrics_commands(commands)
     add_trace_commands(commands)
+    add_review_commands(commands)
     return parser
 
 
@@ -103,6 +110,21 @@ def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     listing.add_argument("--tag")
     listing.add_argument("--all", action="store_true", help="include retired tasks")
     listing.set_defaults(handler=run_tasks_list)
+
+    split = actions.add_parser("split", parents=options, help="assign tune or held_out at random")
+    split.add_argument("--held-out", type=float, required=True, metavar="FRACTION")
+    split.add_argument("--seed", type=int, required=True)
+    split.add_argument("--reason", required=True)
+    split.set_defaults(handler=run_tasks_split)
+
+    health = actions.add_parser("health", parents=options, help="flag tasks from saved runs")
+    health.set_defaults(handler=run_tasks_health)
+
+    graduate = actions.add_parser(
+        "graduate", parents=options, help="move always_pass tune tasks to regression"
+    )
+    graduate.add_argument("--reason", required=True)
+    graduate.set_defaults(handler=run_tasks_graduate)
 
 
 def change_output(line: ChangelogLine, verb: str) -> Output:
@@ -146,6 +168,79 @@ def run_tasks_list(args: argparse.Namespace) -> Output:
         f"{t.id}  {t.kind}  {t.split}  {t.status}  tags: {','.join(t.tags) or '-'}" for t in shown
     ]
     return Output(data={"set_version": version, "tasks": entries}, text="\n".join(lines))
+
+
+def changes_output(lines: list[ChangelogLine], verb: str, before: str, after: str) -> Output:
+    data = {
+        "changes": [to_data(line) for line in lines],
+        "set_version_before": before,
+        "set_version_after": after,
+    }
+    text = [f"{verb} {len(lines)} task(s): set version {before} -> {after}"]
+    text += [
+        f"  {line.task_id}: {line.set_version_before} -> {line.set_version_after}" for line in lines
+    ]
+    return Output(data=data, text="\n".join(text))
+
+
+def run_tasks_split(args: argparse.Namespace) -> Output:
+    """Never reads runs or scores: the assignment depends on ids, tags, the fraction and seed."""
+    tasks = store.load_tasks(args.set)
+    before = store.set_version(tasks)
+    assignment = store.held_out_assignment(tasks, args.held_out, args.seed)
+    lines = store.change_splits(args.set, assignment, "split", args.reason)
+    after = store.set_version(store.load_tasks(args.set))
+    output = changes_output(lines, "split changed", before, after)
+    held = sorted(task_id for task_id, name in assignment.items() if name == "held_out")
+    output.data["held_out"] = held
+    output.data["tune"] = sorted(set(assignment) - set(held))
+    output.text += f"\n{len(held)} held_out, {len(assignment) - len(held)} tune"
+    return output
+
+
+def health_report(set_dir: Path) -> dict[str, Any]:
+    """`tasks health --json`: active tasks over the complete runs of the current set version."""
+    tasks = store.load_tasks(set_dir)
+    version = store.set_version(tasks)
+    runs = [
+        run
+        for run in runner.load_runs(set_dir)
+        if run.manifest.status == "complete" and run.manifest.set_version == version
+    ]
+    active = {task.id: task.split for task in tasks if task.status == "active"}
+    return {"set_version": version, "runs": len(runs), "tasks": metrics.task_health(active, runs)}
+
+
+def run_tasks_health(args: argparse.Namespace) -> Output:
+    report = health_report(args.set)
+    header = (
+        f"set version {report['set_version']}: {report['runs']} complete run(s) of this version "
+        "counted; older versions and incomplete runs are not"
+    )
+    lines = [header]
+    lines += [
+        f"{row['id']}  {row['split']}  {row['passed']} of {row['graded']} graded trials passed  "
+        f"flags: {', '.join(row['flags']) or '-'}"
+        for row in report["tasks"]
+    ]
+    return Output(data=report, text="\n".join(lines))
+
+
+def run_tasks_graduate(args: argparse.Namespace) -> Output:
+    report = health_report(args.set)
+    moving = [
+        row["id"]
+        for row in report["tasks"]
+        if row["split"] == "tune" and "always_pass" in row["flags"]
+    ]
+    before = report["set_version"]
+    lines = store.change_splits(
+        args.set, dict.fromkeys(moving, "regression"), "graduate", args.reason
+    )
+    after = store.set_version(store.load_tasks(args.set))
+    output = changes_output(lines, "graduated", before, after)
+    output.data["graduated"] = moving
+    return output
 
 
 def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -387,6 +482,142 @@ def grade_traces(
     return report, error_reasons
 
 
+# ------------------------------------------------------------ label, agree, show, triage
+
+
+GRADES: Final[tuple[Grade, ...]] = get_args(Grade)
+
+
+def add_review_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    options = [set_options()]
+    label = commands.add_parser("label", parents=options, help="append a human grade")
+    label.add_argument("target", help="<run_id>/<task_id>/<trial> or trace:<trace_id>")
+    label.add_argument("check_id")
+    label.add_argument("grade", help="pass or fail")
+    label.add_argument("--who", required=True)
+    label.set_defaults(handler=run_label)
+
+    agree = commands.add_parser("agree", parents=options, help="checks against human labels")
+    agree.add_argument("--run", metavar="RUN_ID")
+    agree.add_argument("--graded", type=Path, metavar="FILE", help="a grade-traces output file")
+    agree.set_defaults(handler=run_agree)
+
+    show = commands.add_parser("show", parents=options, help="failed trials with transcripts")
+    show.add_argument("run_id")
+    show.add_argument("--task", metavar="ID")
+    show.add_argument("--include-held-out", action="store_true")
+    show.set_defaults(handler=run_show)
+
+    triage = commands.add_parser("triage", parents=options, help="bucket one failed trial")
+    triage.add_argument("run_id")
+    triage.add_argument("task_id")
+    triage.add_argument("trial")
+    triage.add_argument("bucket", help=", ".join(runner.BUCKETS))
+    triage.set_defaults(handler=run_triage)
+
+
+def parse_grade(text: str) -> Grade:
+    for grade in GRADES:
+        if grade == text:
+            return grade
+    raise InputError(f"grade must be pass or fail, got {text!r}")
+
+
+def run_label(args: argparse.Namespace) -> Output:
+    """Checks the target's shape only, not that the run, task, trial or trace exists."""
+    grade = parse_grade(args.grade)
+    for name, value in (("check id", args.check_id), ("--who", args.who)):
+        if not value.strip():
+            raise InputError(f"{name} must not be empty")
+    try:
+        label = Label(
+            schema=SCHEMA,
+            target=args.target,
+            check_id=args.check_id,
+            grade=grade,
+            who=args.who,
+            time=store.utc_now(),
+        )
+    except ValidationError as exc:
+        raise InputError(
+            f"target must be <run_id>/<task_id>/<trial> or trace:<trace_id>, got "
+            f"{args.target!r}: {describe_validation_error(exc)}"
+        ) from exc
+    store.append_label(args.set, label)
+    text = f"labelled {label.target} check {label.check_id}: {label.grade} (by {label.who})"
+    return Output(data={"label": to_data(label)}, text=text)
+
+
+def canonical_target(target: str) -> str:
+    """A trial target with its trial number written plainly, so `r/t/01` names trial 1."""
+    if target.startswith("trace:"):
+        return target
+    run_id, task_id, trial = target.split("/")
+    return f"{run_id}/{task_id}/{int(trial)}"
+
+
+def run_agree(args: argparse.Namespace) -> Output:
+    if args.run is None and args.graded is None:
+        raise InputError("agree needs --run RUN_ID or --graded FILE")
+    results: dict[tuple[str, str], str] = {}
+    check_ids: set[str] = set()
+    labels = [
+        (canonical_target(label.target), label.check_id, label.grade)
+        for label in store.load_labels(args.set)
+    ]
+    if args.run is not None:
+        run = runner.load_run(args.set, args.run)
+        for row in run.trials:
+            target = f"{row.run_id}/{row.task_id}/{row.trial}"
+            for result in row.checks:
+                results[(target, result.id)] = result.result
+                check_ids.add(result.id)
+    if args.graded is not None:
+        graded = parse_model(GradedFile, read_json_object(args.graded), str(args.graded))
+        for check in graded.checks:
+            check_ids.add(check.id)
+            failed = set(check.failed_traces)
+            for target, check_id, _ in labels:
+                if check_id == check.id and target.startswith("trace:"):
+                    passed = target.removeprefix("trace:") not in failed
+                    results[(target, check_id)] = "pass" if passed else "fail"
+    report = metrics.agreement(labels, results, check_ids)
+    return Output(data=report, text=render_agree(report))
+
+
+def run_show(args: argparse.Namespace) -> Output:
+    """Failed trials with transcripts. Trials of tasks whose current file says `held_out` are
+    counted and withheld unless `--include-held-out` is given; none of their text is printed."""
+    run = runner.load_run(args.set, args.run_id)
+    if args.task is not None and args.task not in metrics.run_task_ids(run):
+        raise InputError(f"run {args.run_id!r} has no task {args.task!r}")
+    splits = task_splits(args.set)
+    failed = sorted(
+        (row for row in run.trials if row.grade == "fail" and args.task in (None, row.task_id)),
+        key=lambda row: (row.task_id, row.trial),
+    )
+    withheld = [row for row in failed if splits.get(row.task_id) == "held_out"]
+    shown = failed if args.include_held_out else [row for row in failed if row not in withheld]
+    trials = []
+    for row in shown:
+        transcript = runner.read_transcript(args.set, args.run_id, row.task_id, row.trial)
+        entry = to_data(row)
+        entry["messages"] = [to_data(message) for message in transcript.messages]
+        entry["end_state"] = transcript.end_state
+        trials.append(entry)
+    count = 0 if args.include_held_out else len(withheld)
+    data = {"run_id": args.run_id, "trials": trials, "withheld": count}
+    return Output(data=data, text=render_show(data))
+
+
+def run_triage(args: argparse.Namespace) -> Output:
+    trial = runner.parse_trial(args.trial)
+    bucket = runner.parse_bucket(args.bucket)
+    row = runner.set_triage(args.set, args.run_id, args.task_id, trial, bucket)
+    target = f"{row.run_id}/{row.task_id}/{row.trial}"
+    return Output(data={"triaged": to_data(row)}, text=f"triaged {target}: {bucket}")
+
+
 # ------------------------------------------------------------ text rendering
 
 
@@ -530,3 +761,49 @@ def render_paired(pair: dict[str, Any]) -> list[str]:
     if pair["low"] is None:
         return [f"{head}; no interval (needs at least 2 shared tasks)"]
     return [f"{head}; 95% t interval {number(pair['low'])} to {number(pair['high'])}"]
+
+
+def render_agree(report: dict[str, Any]) -> str:
+    lines = [f"agreement over {report['labels']} labelled target(s); the latest label wins"]
+    if not report["checks"]:
+        lines.append("no check results to compare")
+    lines += [
+        f"check {row['id']}: {row['labelled']} labelled, {row['agree']} agree, "
+        f"{row['check_fail_human_pass']} check failed but human passed, "
+        f"{row['check_pass_human_fail']} check passed but human failed"
+        for row in report["checks"]
+    ]
+    return "\n".join(lines)
+
+
+def render_message(message: dict[str, Any]) -> list[str]:
+    lines = [f"  {message['role']}: {message['text']}"]
+    for call in message.get("tool_calls", []):
+        arguments = json.dumps(call["arguments"], sort_keys=True, ensure_ascii=False)
+        result = json.dumps(call.get("result"), sort_keys=True, ensure_ascii=False)
+        lines.append(f"    tool call {call['name']} {arguments} -> {result}")
+    return lines
+
+
+def render_show(data: dict[str, Any]) -> str:
+    lines = [f"run {data['run_id']}: {len(data['trials'])} failed trial(s) shown"]
+    for trial in data["trials"]:
+        failing = [check for check in trial["checks"] if check["result"] == "fail"]
+        named = ", ".join(
+            check["id"] + (f" ({check['reason']})" if check["reason"] else "") for check in failing
+        )
+        lines.append(
+            f"--- {trial['task_id']} trial {trial['trial']} "
+            f"(triage: {trial['triage'] or 'untriaged'})"
+        )
+        lines.append(f"  failed checks: {named}")
+        for message in trial["messages"]:
+            lines += render_message(message)
+        if trial["end_state"] is not None:
+            state = json.dumps(trial["end_state"], sort_keys=True, ensure_ascii=False)
+            lines.append(f"  end_state: {state}")
+    lines.append(
+        f"withheld: {data['withheld']} failed trial(s) of held_out tasks"
+        + (" (use --include-held-out to show them)" if data["withheld"] else "")
+    )
+    return "\n".join(lines)

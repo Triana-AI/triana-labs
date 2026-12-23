@@ -13,14 +13,29 @@ PHONE_MARK: Final = "[phone]"
 FIELD_MARK: Final = "[scrubbed]"
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-# 7 or more digits; between two digits at most two of: space, dash, dot, parenthesis.
-# An optional leading `+` and an optional opening parenthesis before the first digit.
-PHONE = re.compile(r"\+?\(?\d(?:[ .()-]{0,2}\d){6,}")
+# The phone rule of SPEC section 10 ("Correction after step 4 verification").
+# Form 1: `+` then 8 to 15 digits; between two digits one space, dash or dot, or a parenthesis
+# with an optional space before it and an optional space, dash or dot after it.
+PLUS_FORM: Final = r"\+\d(?:(?:[ .-]|[ ]?[()][ .-]?)?\d){7,14}"
+# Form 2: three or more digit groups split by exactly one space, dash or dot; the first group may
+# be wrapped in parentheses and followed by an optional space. The 10 to 15 digit total is checked
+# in `_phone_mark`, because a regular expression cannot count digits across groups.
+GROUPED_FORM: Final = r"(?:\(\d+\)[ ]?|\d+[ .-])\d+(?:[ .-]\d+)+"
+# A match must not touch a letter, digit, `#` or `_` on either side.
+PHONE = re.compile(rf"(?<![\w#])(?:(?P<plus>{PLUS_FORM})|{GROUPED_FORM})(?![\w#])")
+GROUPED_DIGITS: Final = range(10, 16)
+
+
+def _phone_mark(match: re.Match[str]) -> str:
+    if match.group("plus") is not None:
+        return PHONE_MARK
+    digits = sum(1 for char in match.group(0) if char.isdigit())
+    return PHONE_MARK if digits in GROUPED_DIGITS else match.group(0)
 
 
 def scrub_text(text: str) -> str:
     """Replace email addresses, then phone numbers. Text without either is returned unchanged."""
-    return PHONE.sub(PHONE_MARK, EMAIL.sub(EMAIL_MARK, text))
+    return PHONE.sub(_phone_mark, EMAIL.sub(EMAIL_MARK, text))
 
 
 def scrub_fields(value: Any, fields: Collection[str]) -> Any:
