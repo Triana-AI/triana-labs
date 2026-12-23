@@ -238,3 +238,23 @@ Each step is one slice: tests first, then implementation, then a commit.
 
 Out of scope: scenario runs and the user socket, a demo command, Langfuse and LangSmith adapters,
 dashboards, any hosted service.
+
+## 10. Clarifications
+
+These settle questions raised while the tests were written. They are part of the contract.
+
+- `--set DIR` and every other option may appear anywhere after the subcommand words.
+- `tasks add` creates the set directory and `tasks/` when missing. Reading commands on a missing or
+  empty set directory behave as for an empty set.
+- A check's `scope` defaults to `reply`. A task's `tags` defaults to `[]`. A message's `tool_calls`
+  defaults to `[]`.
+- A `replay` task must not carry a non-null `scenario`; a `scenario` task must not carry a non-null
+  or non-empty `conversation`.
+- Stored task files are written in full, with every field present and defaults filled in (null for
+  absent optional fields).
+- `tasks edit` may change anything except the id, including `status`. `tasks retire` on a task that
+  is already retired exits 2. `tasks add` with the id of a retired task exits 2.
+- The set version joins the canonical task strings with a single `\n` and no trailing newline.
+  Filters on `tasks list` never change the reported set version.
+- All timestamps are UTC, ISO 8601, to the second, ending in `Z`.
+- A malformed JSON input file exits 2. Error messages go to standard error and name the problem.

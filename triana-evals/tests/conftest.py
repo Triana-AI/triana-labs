@@ -1,0 +1,110 @@
+"""Shared black-box helpers: tests drive the tool only through its command line."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SCHEMA = "triana-evals/1"
+
+
+@dataclass
+class CliResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+    def json(self) -> Any:
+        return json.loads(self.stdout)
+
+
+def cli(*args: str | Path, cwd: str | Path | None = None) -> CliResult:
+    """Run `python -m triana_evals ...` and capture the result."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "triana_evals", *[str(a) for a in args]],
+        capture_output=True,
+        text=True,
+        cwd=str(cwd) if cwd is not None else None,
+        timeout=60,
+        check=False,
+    )
+    return CliResult(proc.returncode, proc.stdout, proc.stderr)
+
+
+def write_json(path: str | Path, obj: Any) -> Path:
+    """Write JSON the way the product does: sorted keys, UTF-8, trailing newline."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(obj, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return p
+
+
+def make_task(task_id: str, **overrides: Any) -> dict[str, Any]:
+    """A valid replay task. Keyword overrides replace top-level fields.
+
+    `split` and `status` are left out on purpose so defaults can be observed.
+    """
+    task: dict[str, Any] = {
+        "schema": SCHEMA,
+        "id": task_id,
+        "kind": "replay",
+        "conversation": [
+            {"role": "user", "text": "Hello, I need help.", "tool_calls": []},
+            {"role": "assistant", "text": "Sure, what is wrong?", "tool_calls": []},
+            {"role": "user", "text": "My order is late.", "tool_calls": []},
+        ],
+        "checks": [
+            {"id": "c1", "kind": "contains", "scope": "reply", "value": "sorry"},
+        ],
+        "tags": ["orders"],
+    }
+    task.update(copy.deepcopy(overrides))
+    return task
+
+
+def make_check(check_id: str, kind: str, **args: Any) -> dict[str, Any]:
+    return {"id": check_id, "kind": kind, "scope": "reply", **args}
+
+
+def snapshot(set_dir: str | Path) -> dict[str, bytes]:
+    """Every file under the set directory, by relative path, for 'nothing written' checks."""
+    root = Path(set_dir)
+    if not root.exists():
+        return {}
+    return {
+        str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+def changelog(set_dir: str | Path) -> list[dict[str, Any]]:
+    path = Path(set_dir) / "CHANGELOG.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+@pytest.fixture
+def set_dir(tmp_path: Path) -> Path:
+    d = tmp_path / "evalset"
+    d.mkdir()
+    return d
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    """Scratch directory for input task files (outside the set)."""
+    d = tmp_path / "inputs"
+    d.mkdir()
+    return d
+
+
+def add_task(set_dir: Path, work: Path, task: dict[str, Any], reason: str = "seed") -> CliResult:
+    f = write_json(work / f"{task['id']}.in.json", task)
+    return cli("tasks", "add", f, "--reason", reason, "--set", set_dir)
