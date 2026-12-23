@@ -10,8 +10,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from triana_evals import metrics, runner, store
-from triana_evals.formats import ChangelogLine, InputError, NoiseFloorEntry, Split
+from pydantic import TypeAdapter, ValidationError
+
+from triana_evals import metrics, runner, scrub, store
+from triana_evals.adapters import chat_jsonl, tau2
+from triana_evals.checks import Evidence, evaluate
+from triana_evals.formats import (
+    SCHEMA,
+    ChangelogLine,
+    Check,
+    InputError,
+    NoiseFloorEntry,
+    Split,
+    Trace,
+    describe_validation_error,
+    file_json,
+    read_json,
+)
 from triana_evals.metrics import RunData
 from triana_evals.sockets import Socket
 
@@ -46,13 +61,19 @@ def build_parser() -> argparse.ArgumentParser:
     add_tasks_commands(commands)
     add_run_command(commands)
     add_metrics_commands(commands)
+    add_trace_commands(commands)
     return parser
+
+
+def json_option() -> argparse.ArgumentParser:
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("--json", action="store_true", help="print one JSON object")
+    return options
 
 
 def set_options() -> argparse.ArgumentParser:
     """Options of every set command, so they may appear anywhere after the command words."""
-    options = argparse.ArgumentParser(add_help=False)
-    options.add_argument("--json", action="store_true", help="print one JSON object")
+    options = argparse.ArgumentParser(add_help=False, parents=[json_option()])
     options.add_argument("--set", type=Path, required=True, help="eval set directory")
     return options
 
@@ -243,6 +264,129 @@ def save_noise_floor(
     return {"value": value, "replaced": replaced}
 
 
+# ------------------------------------------------------------ import and grade-traces
+
+
+ADAPTERS: dict[str, Callable[[Path], list[Trace]]] = {
+    chat_jsonl.NAME: chat_jsonl.read_traces,
+    tau2.NAME: tau2.read_traces,
+}
+CHECKS_ADAPTER: TypeAdapter[list[Check]] = TypeAdapter(list[Check])
+JUDGE_TIMEOUT = 120.0
+
+
+def add_trace_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    options = [json_option()]
+    imp = commands.add_parser("import", parents=options, help="turn an export into trace files")
+    imp.add_argument("--adapter", required=True, choices=sorted(ADAPTERS))
+    imp.add_argument("--in", dest="input", type=Path, required=True, help="export file or folder")
+    imp.add_argument("--out", type=Path, required=True, help="traces directory")
+    imp.add_argument(
+        "--scrub-field",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="replace the value of every key NAME in tool calls and trace meta",
+    )
+    imp.set_defaults(handler=run_import)
+
+    grade = commands.add_parser(
+        "grade-traces", parents=options, help="apply conversation checks to traces"
+    )
+    grade.add_argument("--traces", type=Path, required=True, help="traces directory")
+    grade.add_argument("--checks", type=Path, required=True, help="JSON file: a list of checks")
+    grade.add_argument("--judge", help="judge socket command")
+    grade.add_argument("--out", type=Path, help="also write the result to this file")
+    grade.set_defaults(handler=run_grade_traces)
+
+
+def run_import(args: argparse.Namespace) -> Output:
+    """Read and scrub every trace first; write only when the whole input was valid."""
+    fields: list[str] = args.scrub_field
+    if any(not name for name in fields):
+        raise InputError("--scrub-field must not be empty")
+    traces = [scrub.scrub_trace(trace, fields) for trace in ADAPTERS[args.adapter](args.input)]
+    if not traces:
+        raise InputError(f"{args.input}: holds no conversations")
+    store.write_traces(args.out, traces)
+    ids = [trace.id for trace in traces]
+    data = {"adapter": args.adapter, "out": str(args.out), "traces": len(ids), "ids": ids}
+    text = f"imported {len(ids)} trace(s) with {args.adapter} into {args.out} (scrubbed)"
+    return Output(data=data, text=text)
+
+
+def read_checks_file(path: Path) -> list[Check]:
+    """A non-empty list of checks with unique ids, every one of scope `conversation`."""
+    data = read_json(path)
+    if not isinstance(data, list):
+        raise InputError(f"{path}: expected a JSON list of checks")
+    try:
+        checks = CHECKS_ADAPTER.validate_python(data)
+    except ValidationError as exc:
+        raise InputError(f"{path}: {describe_validation_error(exc)}") from exc
+    if not checks:
+        raise InputError(f"{path}: holds no checks")
+    ids = [check.id for check in checks]
+    duplicates = sorted({check_id for check_id in ids if ids.count(check_id) > 1})
+    if duplicates:
+        raise InputError(f"{path}: duplicate check ids: {', '.join(duplicates)}")
+    reply = [check.id for check in checks if check.scope != "conversation"]
+    if reply:
+        raise InputError(
+            f"{path}: traces have no new reply; checks with scope reply are rejected: "
+            f"{', '.join(reply)}"
+        )
+    return checks
+
+
+def run_grade_traces(args: argparse.Namespace) -> Output:
+    checks = read_checks_file(args.checks)
+    traces = store.load_traces(args.traces)
+    judge = None if args.judge is None else Socket(args.judge, JUDGE_TIMEOUT, 0)
+    report, error_reasons = grade_traces(traces, checks, judge)
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        store.write_atomic(args.out, file_json(report))
+    return Output(data=report, text=render_grade_traces(report, error_reasons))
+
+
+def grade_traces(
+    traces: list[Trace], checks: list[Check], judge: Socket | None
+) -> tuple[dict[str, Any], dict[str, set[str]]]:
+    """The grade-traces result, and for the text output the error reasons of each check."""
+    rows: dict[str, dict[str, Any]] = {
+        check.id: {"id": check.id, "graded": 0, "failed": 0, "errors": 0, "failed_traces": []}
+        for check in checks
+    }
+    error_reasons: dict[str, set[str]] = {check.id: set() for check in checks}
+    overall = {"graded": 0, "failed": 0}
+    for trace in traces:
+        evidence = Evidence(conversation=list(trace.messages), end_state=None)
+        outcomes = [(check.id, evaluate(check, evidence, judge)) for check in checks]
+        for check_id, outcome in outcomes:
+            row = rows[check_id]
+            if outcome.result == "error":
+                row["errors"] += 1
+                error_reasons[check_id].add(outcome.reason or "unknown")
+                continue
+            row["graded"] += 1
+            if outcome.result == "fail":
+                row["failed"] += 1
+                row["failed_traces"].append(trace.id)
+        results = {outcome.result for _, outcome in outcomes}
+        if results & {"pass", "fail"}:
+            overall["graded"] += 1
+        if "fail" in results:
+            overall["failed"] += 1
+    report = {
+        "schema": SCHEMA,
+        "traces": len(traces),
+        "checks": [rows[check.id] for check in checks],
+        "overall": overall,
+    }
+    return report, error_reasons
+
+
 # ------------------------------------------------------------ text rendering
 
 
@@ -351,6 +495,33 @@ def render_diff(report: dict[str, Any]) -> str:
     if saved is not None:
         note = "replaced the older value" if saved["replaced"] else "no older value"
         lines.append(f"noise floor saved: {number(saved['value'])} ({note})")
+    return "\n".join(lines)
+
+
+def failure_rate(failed: int, graded: int) -> str:
+    return number(failed / graded if graded else None)
+
+
+def render_grade_traces(report: dict[str, Any], error_reasons: dict[str, set[str]]) -> str:
+    header = (
+        f"graded {report['traces']} trace(s) with {len(report['checks'])} check(s); "
+        "errors are counted apart, never as pass or fail"
+    )
+    lines = [header]
+    for row in report["checks"]:
+        reasons = sorted(error_reasons[row["id"]])
+        errors = f"{row['errors']} error(s)" + (f" ({', '.join(reasons)})" if reasons else "")
+        lines.append(
+            f"check {row['id']}: {row['failed']} of {row['graded']} graded trace(s) failed "
+            f"(failure rate {failure_rate(row['failed'], row['graded'])}); {errors}"
+        )
+        if row["failed_traces"]:
+            lines.append(f"  failing traces: {', '.join(row['failed_traces'])}")
+    overall = report["overall"]
+    lines.append(
+        f"overall: {overall['failed']} of {overall['graded']} trace(s) with a graded check "
+        f"failed at least one check (failure rate {failure_rate(overall['failed'], overall['graded'])})"
+    )
     return "\n".join(lines)
 
 

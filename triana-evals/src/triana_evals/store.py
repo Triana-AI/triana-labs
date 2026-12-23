@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from triana_evals.formats import (
     NoiseFloorEntry,
     NoiseFloorFile,
     Task,
+    Trace,
     compact_json,
     file_json,
     parse_model,
@@ -129,6 +131,49 @@ def write_atomic(path: Path, text: str) -> None:
     except BaseException:
         Path(temp_name).unlink(missing_ok=True)
         raise
+
+
+TRACE_FILE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def check_trace_ids(traces: list[Trace]) -> None:
+    """Every id must be usable as a file name and appear once; checked before anything is written."""
+    seen: set[str] = set()
+    for trace in traces:
+        if not TRACE_FILE_ID.fullmatch(trace.id):
+            raise InputError(
+                f"trace id {trace.id!r} cannot be a file name: it must match "
+                f"{TRACE_FILE_ID.pattern}"
+            )
+        if trace.id in seen:
+            raise InputError(f"two conversations have the id {trace.id!r}")
+        seen.add(trace.id)
+
+
+def write_traces(out_dir: Path, traces: list[Trace]) -> None:
+    """Write `<id>.json` per trace, creating the directory. An existing file is overwritten."""
+    check_trace_ids(traces)
+    if out_dir.exists() and not out_dir.is_dir():
+        raise InputError(f"{out_dir}: is not a directory")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for trace in traces:
+        write_atomic(out_dir / f"{trace.id}.json", file_json(to_data(trace)))
+
+
+def load_traces(traces_dir: Path) -> list[Trace]:
+    """Every `*.json` trace in the directory, sorted by id. Missing or empty is bad input."""
+    if not traces_dir.is_dir():
+        raise InputError(f"{traces_dir}: no such traces directory")
+    paths = sorted(p for p in traces_dir.glob("*.json") if p.is_file())
+    if not paths:
+        raise InputError(f"{traces_dir}: holds no *.json trace files")
+    traces = []
+    for path in paths:
+        trace = parse_model(Trace, read_json_object(path), str(path))
+        if trace.id != path.stem:
+            raise InputError(f"{path}: file name does not match trace id {trace.id!r}")
+        traces.append(trace)
+    return sorted(traces, key=lambda trace: trace.id)
 
 
 def load_noise_floor(set_dir: Path) -> NoiseFloorFile:

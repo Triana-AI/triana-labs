@@ -310,16 +310,30 @@ def _reject_constant(name: str) -> Any:
     raise ValueError(f"{name} is not valid JSON")
 
 
-def read_json_object(path: Path) -> dict[str, Any]:
-    """Read a JSON file that must hold one object; raise InputError naming the problem."""
+def read_text(path: Path) -> str:
+    """Read a UTF-8 file; raise InputError naming the file when it cannot be read."""
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise InputError(f"{path}: cannot read file: {exc}") from exc
+
+
+def parse_json_text(text: str, where: str) -> Any:
+    """Parse one JSON value (NaN and Infinity rejected); raise InputError naming `where`."""
     try:
-        data = json.loads(text, parse_constant=_reject_constant)
+        return json.loads(text, parse_constant=_reject_constant)
     except ValueError as exc:
-        raise InputError(f"{path}: malformed JSON: {exc}") from exc
+        raise InputError(f"{where}: malformed JSON: {exc}") from exc
+
+
+def read_json(path: Path) -> Any:
+    """Read a JSON file holding any one value; raise InputError naming the problem."""
+    return parse_json_text(read_text(path), str(path))
+
+
+def read_json_object(path: Path) -> dict[str, Any]:
+    """Read a JSON file that must hold one object; raise InputError naming the problem."""
+    data = read_json(path)
     if not isinstance(data, dict):
         raise InputError(f"{path}: expected a JSON object")
     return data
