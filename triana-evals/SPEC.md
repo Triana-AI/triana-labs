@@ -283,3 +283,16 @@ These settle questions raised while the tests were written. They are part of the
   options given again are accepted and ignored. If the current set version differs from the
   manifest's, it exits 2. `--agent`, `--judge`, `--timeout` and `--retries` are taken from the
   command line.
+
+### Corrections after step 2 verification
+
+Found by the verifier after step 2. They are tested and implemented with step 3.
+
+- `state` compares JSON values strictly by type: `1` does not equal `true`, and `1` does not equal
+  `"1"`. `1` and `1.0` are equal. A dotted key that is missing is a fail.
+- The default run id lower-cases the label before replacing characters outside `[a-z0-9._-]`.
+- `run --resume` exits 2 when the `--agent` command's identity differs from the manifest's agent
+  identity, or when the judge identity differs (a judge given where the manifest has none, or the
+  reverse, also counts as different). One run is one agent.
+- Unknown top-level fields in a socket response are ignored, not rejected. Known fields are still
+  type-checked.

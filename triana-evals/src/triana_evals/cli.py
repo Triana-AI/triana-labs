@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from triana_evals import store
+from triana_evals import runner, store
 from triana_evals.formats import ChangelogLine, InputError
+from triana_evals.sockets import Socket
 
 
 @dataclass
@@ -42,6 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="triana-evals")
     commands = parser.add_subparsers(dest="command", required=True)
     add_tasks_commands(commands)
+    add_run_command(commands)
     return parser
 
 
@@ -121,3 +123,57 @@ def run_tasks_list(args: argparse.Namespace) -> Output:
         f"{t.id}  {t.kind}  {t.split}  {t.status}  tags: {','.join(t.tags) or '-'}" for t in shown
     ]
     return Output(data={"set_version": version, "tasks": entries}, text="\n".join(lines))
+
+
+def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    run = commands.add_parser("run", parents=[set_options()], help="run the task set")
+    run.add_argument("--agent", required=True, help="agent socket command")
+    run.add_argument("--judge", help="judge socket command")
+    run.add_argument("--k", type=int, help="trials per task")
+    run.add_argument("--label", help="agent label")
+    run.add_argument("--note")
+    run.add_argument("--run-id")
+    run.add_argument("--split", choices=["tune", "held_out", "regression"])
+    run.add_argument("--timeout", type=float, default=120.0, help="seconds per socket call")
+    run.add_argument("--retries", type=int, default=0, help="retries per failed socket call")
+    run.add_argument("--resume", metavar="RUN_ID", help="continue an existing run")
+    run.set_defaults(handler=run_run)
+
+
+def run_run(args: argparse.Namespace) -> Output:
+    if args.timeout <= 0:
+        raise InputError("--timeout must be greater than 0")
+    if args.retries < 0:
+        raise InputError("--retries must not be negative")
+    sockets = runner.RunSockets(
+        agent=Socket(args.agent, args.timeout, args.retries),
+        judge=None if args.judge is None else Socket(args.judge, args.timeout, args.retries),
+    )
+    if args.resume is not None:
+        summary = runner.resume_run(args.set, args.resume, sockets)
+    else:
+        if args.k is None:
+            raise InputError("--k is required")
+        if args.label is None:
+            raise InputError("--label is required")
+        summary = runner.start_run(
+            args.set,
+            run_id=args.run_id,
+            label=args.label,
+            k=args.k,
+            note=args.note,
+            split=args.split,
+            sockets=sockets,
+        )
+    data = {
+        "run_id": summary.run_id,
+        "graded": summary.graded,
+        "passed": summary.passed,
+        "failed": summary.failed,
+        "errors": summary.errors,
+    }
+    text = (
+        f"run {summary.run_id}: {summary.graded} graded "
+        f"({summary.passed} passed, {summary.failed} failed), {summary.errors} error(s)"
+    )
+    return Output(data=data, text=text)

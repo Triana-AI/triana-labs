@@ -110,13 +110,13 @@ def _commit(
         set_version_after=set_version(after),
     )
     tasks_dir(set_dir).mkdir(parents=True, exist_ok=True)
-    _write_atomic(task_path(set_dir, new_task.id), file_json(to_data(new_task)))
+    write_atomic(task_path(set_dir, new_task.id), file_json(to_data(new_task)))
     with (set_dir / CHANGELOG).open("a", encoding="utf-8") as changelog:
         changelog.write(compact_json(to_data(line)) + "\n")
     return line
 
 
-def _write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str) -> None:
     """Write via a temporary file in the same directory, then rename over the target."""
     fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:

@@ -46,3 +46,53 @@ field is always written. The set version hashes ASCII-escaped JSON.
 Not tested.
 
 **Redone.** Nothing.
+
+## Step 2: sockets, replay run, code checks, saved runs, resume (24 Dec 2026)
+
+**Built.** `run` and `run --resume`. The socket caller (timeout, retries, four failure reasons, the
+whole process group killed on timeout). All nine check kinds, including the judge socket call. Trial
+rows, error rows, transcripts and the run manifest.
+
+**Roles.** Tests: Sonnet. Implementation: Opus. Verifier: the orchestrating session.
+
+**Verified.**
+
+| Check | Result |
+|---|---|
+| Frozen acceptance tests | 135 of 135 pass (68 from step 1, 67 new) on Python 3.14 and 3.11 |
+| Step 2 tests were RED before the implementation | 61 of 67 failed; the other 6 passed only because an unknown command also exits 2 |
+| Tests and spec untouched by the implementation author | `git diff` on `tests/` and `SPEC.md` is empty |
+| Lint, format, strict types | Clean |
+| Exception handlers | Read one by one; none turns a failure into a default |
+| Same agent, two runs | Identical grade for all 18 (task, trial) pairs |
+| Run killed with SIGKILL part-way | 7 of 18 rows on disk, manifest `running`; resume gave 18 rows, 18 unique, same grades as an unbroken run, manifest `complete` |
+| Resume after the task set changed | Refused, exit 2, names both set versions |
+| Socket prints a log line before its JSON | Error row `socket_bad_json`; not graded |
+| Cost given as an integer | Accepted |
+
+**Defects the verifier found.** None was covered by a frozen test.
+
+| # | Defect | Decision |
+|---|---|---|
+| 1 | `state` treated `1` as equal to `true` | Compare strictly by type |
+| 2 | Default run id turned upper-case letters into dashes (`My Label` gave `--y--abel`) | Lower-case the label first |
+| 3 | `--resume` with a different agent command ran, and the manifest kept the old command | Refuse when the agent or judge identity differs |
+| 4 | An extra field in a socket response made every trial an error | Ignore unknown top-level response fields |
+
+All four are written into SPEC "Corrections after step 2 verification" and are redone with step 3:
+tests first, then the fix.
+
+**Against the spec.**
+
+| SPEC item | State |
+|---|---|
+| Section 5 sockets: envelope, failures, timeout, retries, identity | Done and tested |
+| Section 4 checks, eight code kinds | Done and tested, with defect 1 open on `state` |
+| `judge` check and judge socket | Implemented; smoke-checked by the implementation author only; frozen tests come in step 5 |
+| Trial row, error row, manifest, transcript | Done and tested |
+| `run`, `run --resume` | Done and tested, with defects 2 and 3 open |
+| Scenario tasks | Recorded as `scenario_not_supported`, as the spec says |
+
+**Known gaps.** A half-written last line in `trials.jsonl` after a hard crash makes resume stop with
+a clear error instead of repairing the file. Process-group kill is POSIX only. Trials run one at a
+time; there is no concurrency option.

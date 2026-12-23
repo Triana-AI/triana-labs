@@ -1,0 +1,294 @@
+"""Replay runs (SPEC sections 3, 5, 6 and 10): manifest, trial rows, error rows, transcripts."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from triana_evals import store
+from triana_evals.checks import Evidence, count_turns, evaluate
+from triana_evals.formats import (
+    SCHEMA,
+    AgentResponse,
+    CheckResult,
+    ErrorRow,
+    Grade,
+    InputError,
+    Message,
+    Model,
+    RunManifest,
+    Sockets,
+    Split,
+    Task,
+    Transcript,
+    TrialRow,
+    compact_json,
+    file_json,
+    parse_model,
+    read_json_object,
+    to_data,
+)
+from triana_evals.sockets import Socket, SocketError, socket_ref
+
+RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+MANIFEST = "manifest.json"
+TRIALS = "trials.jsonl"
+ERRORS = "errors.jsonl"
+TRANSCRIPTS = "transcripts"
+
+
+@dataclass(frozen=True)
+class RunSockets:
+    agent: Socket
+    judge: Socket | None
+
+
+@dataclass(frozen=True)
+class Summary:
+    run_id: str
+    graded: int
+    passed: int
+    failed: int
+    errors: int
+
+
+def run_dir(set_dir: Path, run_id: str) -> Path:
+    return set_dir / "runs" / run_id
+
+
+def default_run_id(label: str, now: datetime) -> str:
+    return f"{now.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^a-z0-9._-]', '-', label)}"
+
+
+def check_run_id(run_id: str) -> None:
+    if not RUN_ID_PATTERN.match(run_id):
+        raise InputError(f"run id {run_id!r} must match [A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def start_run(
+    set_dir: Path,
+    *,
+    run_id: str | None,
+    label: str,
+    k: int,
+    note: str | None,
+    split: Split | None,
+    sockets: RunSockets,
+) -> Summary:
+    """Validate everything, write the manifest, then run every (task, trial) once."""
+    if k < 1:
+        raise InputError("--k must be at least 1")
+    tasks = store.load_tasks(set_dir)
+    selected = [
+        task for task in tasks if task.status == "active" and (split is None or task.split == split)
+    ]
+    if not selected:
+        raise InputError("no active task to run" + (f" in split {split!r}" if split else ""))
+    chosen_id = run_id if run_id is not None else default_run_id(label, datetime.now(UTC))
+    check_run_id(chosen_id)
+    directory = run_dir(set_dir, chosen_id)
+    if directory.exists():
+        raise InputError(f"run {chosen_id!r} already exists; use --resume to continue it")
+    manifest = RunManifest(
+        schema=SCHEMA,
+        run_id=chosen_id,
+        set_version=store.set_version(tasks),
+        agent_label=label,
+        git_commit=git_commit(),
+        sockets=Sockets(
+            agent=socket_ref(sockets.agent.command),
+            judge=socket_ref(sockets.judge.command if sockets.judge else None),
+            user=None,
+        ),
+        k=k,
+        note=note,
+        task_ids=[task.id for task in selected],
+        started_at=store.utc_now(),
+        ended_at=None,
+        status="running",
+    )
+    directory.mkdir(parents=True)
+    _write_manifest(directory, manifest)
+    return _finish(set_dir, manifest, selected, done=set(), sockets=sockets)
+
+
+def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
+    """Run every (task, trial) of the manifest that has no trial row yet."""
+    check_run_id(run_id)
+    directory = run_dir(set_dir, run_id)
+    path = directory / MANIFEST
+    if not path.is_file():
+        raise InputError(f"no run {run_id!r} to resume")
+    manifest = parse_model(RunManifest, read_json_object(path), str(path))
+    tasks = store.load_tasks(set_dir)
+    current = store.set_version(tasks)
+    if current != manifest.set_version:
+        raise InputError(
+            f"set version is {current}, but run {run_id!r} used {manifest.set_version}"
+        )
+    by_id = {task.id: task for task in tasks}
+    selected = [by_id[task_id] for task_id in manifest.task_ids]
+    done = {(row.task_id, row.trial) for row in read_trial_rows(directory)}
+    pending = [(t.id, i) for t in selected for i in range(manifest.k) if (t.id, i) not in done]
+    if not pending and manifest.status == "complete":
+        return summarize(run_id, directory)
+    manifest = manifest.model_copy(update={"status": "running", "ended_at": None})
+    _write_manifest(directory, manifest)
+    return _finish(set_dir, manifest, selected, done=done, sockets=sockets)
+
+
+def _finish(
+    set_dir: Path,
+    manifest: RunManifest,
+    tasks: list[Task],
+    *,
+    done: set[tuple[str, int]],
+    sockets: RunSockets,
+) -> Summary:
+    directory = run_dir(set_dir, manifest.run_id)
+    for task in sorted(tasks, key=lambda t: t.id):
+        for trial in range(manifest.k):
+            if (task.id, trial) in done:
+                continue
+            row = run_trial(directory, manifest.run_id, task, trial, sockets)
+            _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
+    _write_manifest(
+        directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
+    )
+    return summarize(manifest.run_id, directory)
+
+
+def run_trial(
+    directory: Path, run_id: str, task: Task, trial: int, sockets: RunSockets
+) -> TrialRow | ErrorRow:
+    """One trial: call the agent once, save the transcript, grade every check."""
+    if task.kind == "scenario" or task.conversation is None:
+        return _error_row(
+            run_id, task.id, trial, "scenario_not_supported", "scenario tasks do not run"
+        )
+    request = {
+        "schema": SCHEMA,
+        "socket": "agent",
+        "trial_id": f"{run_id}/{task.id}/{trial}",
+        "reset": True,
+        "task_id": task.id,
+        "context": task.context,
+        "messages": [to_data(message) for message in task.conversation],
+    }
+    try:
+        response = sockets.agent.call(request, AgentResponse)
+    except SocketError as exc:
+        return _error_row(run_id, task.id, trial, exc.reason, exc.detail)
+    reply = Message(role="assistant", text=response.reply, tool_calls=response.tool_calls)
+    evidence = Evidence(conversation=[*task.conversation, reply], end_state=response.end_state)
+    _write_transcript(directory, run_id, task.id, trial, evidence)
+    results: list[CheckResult] = []
+    for check in task.checks:
+        outcome = evaluate(check, evidence, sockets.judge)
+        if outcome.result == "error":
+            detail = f"check {check.id}: {outcome.reason}"
+            return _error_row(run_id, task.id, trial, "check_error", detail)
+        result: Grade = "pass" if outcome.result == "pass" else "fail"
+        results.append(CheckResult(id=check.id, result=result, reason=outcome.reason))
+    return TrialRow(
+        schema=SCHEMA,
+        run_id=run_id,
+        task_id=task.id,
+        trial=trial,
+        grade="pass" if all(r.result == "pass" for r in results) else "fail",
+        checks=results,
+        cost_usd=response.cost_usd,
+        latency_ms=response.latency_ms,
+        turns=count_turns(evidence.conversation),
+        triage=None,
+    )
+
+
+def _error_row(run_id: str, task_id: str, trial: int, reason: str, detail: str) -> ErrorRow:
+    return ErrorRow(
+        schema=SCHEMA, run_id=run_id, task_id=task_id, trial=trial, reason=reason, detail=detail
+    )
+
+
+def _write_transcript(
+    directory: Path, run_id: str, task_id: str, trial: int, evidence: Evidence
+) -> None:
+    transcript = Transcript(
+        schema=SCHEMA,
+        run_id=run_id,
+        task_id=task_id,
+        trial=trial,
+        messages=evidence.conversation,
+        end_state=evidence.end_state,
+    )
+    folder = directory / TRANSCRIPTS
+    folder.mkdir(exist_ok=True)
+    store.write_atomic(folder / f"{task_id}__{trial}.json", file_json(to_data(transcript)))
+
+
+def _write_manifest(directory: Path, manifest: RunManifest) -> None:
+    store.write_atomic(directory / MANIFEST, file_json(to_data(manifest)))
+
+
+def _append(path: Path, row: Model) -> None:
+    """Append one row and flush it, so a crash loses at most the trial in flight."""
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(compact_json(to_data(row)) + "\n")
+
+
+def read_trial_rows(directory: Path) -> list[TrialRow]:
+    return [parse_model(TrialRow, data, where) for data, where in _read_jsonl(directory / TRIALS)]
+
+
+def read_error_rows(directory: Path) -> list[ErrorRow]:
+    return [parse_model(ErrorRow, data, where) for data, where in _read_jsonl(directory / ERRORS)]
+
+
+def _read_jsonl(path: Path) -> list[tuple[dict[str, Any], str]]:
+    if not path.exists():
+        return []
+    rows = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line:
+            continue
+        where = f"{path}:{number}"
+        try:
+            data = json.loads(line)
+        except ValueError as exc:
+            raise InputError(f"{where}: malformed JSON line: {exc}") from exc
+        if not isinstance(data, dict):
+            raise InputError(f"{where}: expected a JSON object")
+        rows.append((data, where))
+    return rows
+
+
+def summarize(run_id: str, directory: Path) -> Summary:
+    """Counts over the whole run. A (task, trial) is an error only while it has no trial row."""
+    rows = read_trial_rows(directory)
+    graded = {(row.task_id, row.trial) for row in rows}
+    errored = {(row.task_id, row.trial) for row in read_error_rows(directory)} - graded
+    passed = sum(1 for row in rows if row.grade == "pass")
+    return Summary(
+        run_id=run_id,
+        graded=len(rows),
+        passed=passed,
+        failed=len(rows) - passed,
+        errors=len(errored),
+    )
+
+
+def git_commit() -> str | None:
+    """The commit of the working directory, or None outside a git checkout."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    commit = result.stdout.strip()
+    return commit if result.returncode == 0 and commit else None

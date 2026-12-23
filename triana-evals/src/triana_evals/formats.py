@@ -196,6 +196,32 @@ class ErrorRow(Model):
     detail: str
 
 
+class Transcript(Model):
+    schema_: Schema = Field(alias="schema")
+    run_id: str
+    task_id: str
+    trial: NonNegativeInt
+    messages: list[Message]
+    end_state: dict[str, Any] | None
+
+
+class AgentResponse(Model):
+    """What the agent socket prints (SPEC section 5). Only `reply` is required."""
+
+    reply: str
+    tool_calls: list[ToolCall] = []
+    cost_usd: float | None = None
+    latency_ms: float | None = None
+    end_state: dict[str, Any] | None = None
+
+
+class JudgeResponse(Model):
+    """What the judge socket prints (SPEC section 5)."""
+
+    grade: Grade
+    reason: str | None = None
+
+
 class SocketRef(Model):
     command: str
     identity: str = Field(pattern=r"^[0-9a-f]{12}$")
