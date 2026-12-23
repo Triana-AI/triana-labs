@@ -296,3 +296,62 @@ Found by the verifier after step 2. They are tested and implemented with step 3.
   reverse, also counts as different). One run is one agent.
 - Unknown top-level fields in a socket response are ignored, not rejected. Known fields are still
   type-checked.
+
+### Clarifications for `metrics` and `diff` (step 3)
+
+A **metrics block** is:
+
+```
+{tasks, graded, passed, errors, mean_pass_rate, wilson_trials: [low, high], k, pass_at_k,
+ pass_hat_k, tasks_excluded,
+ per_task: [{task_id, graded, passed, errors, rate}],
+ guardrails: {cost_usd_total, cost_usd_mean, cost_reported, latency_ms_mean, latency_reported,
+              turns_mean, turns_reported}}
+```
+
+- `tasks` is the number of tasks in the block that have at least one graded trial or one error.
+  `errors` counts (task, trial) pairs that have an error row and no trial row.
+- `k` is the run's `k`. `pass_at_k` and `pass_hat_k` use it.
+- Any rate or mean with nothing under it is `null` (`mean_pass_rate` and `wilson_trials` with 0
+  graded trials; `rate` for a task with 0 graded trials; `pass_at_k` and `pass_hat_k` when every
+  task is excluded; a guardrail mean with 0 reporting trials). `cost_usd_total` is then 0.
+- `per_task` is sorted by task id.
+- The Wilson interval uses z = 1.96.
+- A task's split is read from its current task file (retired tasks keep their file). A task whose
+  file no longer exists appears in `overall` only.
+
+`metrics RUN_ID --json` prints
+`{run_id, set_version, agent_label, k, status, overall: <block>, splits: {tune: <block>, held_out:
+<block>, regression: <block>}}`. A run id that does not exist exits 2. A run whose status is
+`running` is still reported, and the text output says it is incomplete.
+
+`diff A B --json` prints:
+
+```
+{a: {run_id, agent_label, note, set_version, overall: <block>, splits: {...}},
+ b: {same},
+ shared_tasks: <count>, only_a: [task ids], only_b: [task ids],
+ paired: {m, mean, low, high},
+ flips: {pass_to_fail: [{task_id, rate_a, rate_b}], fail_to_pass: [{task_id, rate_a, rate_b}]},
+ noise_floor: {value, verdict},
+ triage: {a: {<bucket>: count, ...}, b: {...}},
+ warnings: [codes]}
+```
+
+- The blocks under `a` and `b` are computed over the shared tasks only: tasks with at least one
+  graded trial in both runs. `only_a` and `only_b` list tasks graded in one run only.
+- `paired.low` and `paired.high` are null when `m < 2`. When `m >= 2` and every `d` is equal, the
+  interval has zero width.
+- Student's t, two-sided 95%, by degrees of freedom 1 to 30: 12.706, 4.303, 3.182, 2.776, 2.571,
+  2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093,
+  2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042. Above 30: 1.96. The
+  standard deviation is the sample one (divide by `m - 1`).
+- `noise_floor.value` is the stored value for B's set version or null. `verdict` is `inside` when
+  `abs(paired.mean) <= value`, `outside` when greater, `unknown` when no value is stored or the two
+  runs have different set versions.
+- `triage` counts failed trials on shared tasks by bucket, with `untriaged` for null.
+- Warning codes: `set_version_differs`, `judge_differs`, `k_differs`, `run_incomplete` (either run
+  has status `running`).
+- `noise_floor.json` is `{schema, entries: {<set_version>: {value, run_a, run_b, time}}}`.
+  `--save-noise-floor` also exits 2 when either run is incomplete. It prints, and reports in
+  `--json` as `noise_floor_saved: {value, replaced}`, whether an older value was replaced.
