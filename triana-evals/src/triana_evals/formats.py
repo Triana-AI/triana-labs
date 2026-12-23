@@ -205,7 +205,13 @@ class Transcript(Model):
     end_state: dict[str, Any] | None
 
 
-class AgentResponse(Model):
+class SocketResponse(BaseModel):
+    """A socket's answer: unknown top-level fields are ignored, known fields stay type-checked."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+
+class AgentResponse(SocketResponse):
     """What the agent socket prints (SPEC section 5). Only `reply` is required."""
 
     reply: str
@@ -215,7 +221,7 @@ class AgentResponse(Model):
     end_state: dict[str, Any] | None = None
 
 
-class JudgeResponse(Model):
+class JudgeResponse(SocketResponse):
     """What the judge socket prints (SPEC section 5)."""
 
     grade: Grade
@@ -256,6 +262,20 @@ class ChangelogLine(Model):
     reason: str = Field(min_length=1)
     set_version_before: str
     set_version_after: str
+
+
+class NoiseFloorEntry(Model):
+    value: float = Field(ge=0)
+    run_a: str
+    run_b: str
+    time: str
+
+
+class NoiseFloorFile(Model):
+    """`noise_floor.json`: one entry per set version."""
+
+    schema_: Schema = Field(alias="schema")
+    entries: dict[str, NoiseFloorEntry]
 
 
 class Label(Model):

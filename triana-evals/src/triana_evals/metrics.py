@@ -1,0 +1,310 @@
+"""Metrics and run comparison (SPEC sections 7 and 10). Pure functions: no file access.
+
+Every metric is computed over graded trials. Errors are counted beside them and never sit in the
+denominator of a pass rate.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final, get_args
+
+from triana_evals.formats import ErrorRow, RunManifest, Split, TriageBucket, TrialRow
+
+Z: Final = 1.96
+T_TABLE: Final = (
+    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+    2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+    2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
+)  # fmt: skip
+SPLITS: Final[tuple[Split, ...]] = get_args(Split)
+UNTRIAGED: Final = "untriaged"
+TRIAGE_KEYS: Final[tuple[str, ...]] = (*get_args(TriageBucket), UNTRIAGED)
+
+
+@dataclass(frozen=True)
+class RunData:
+    """One saved run as read from disk."""
+
+    manifest: RunManifest
+    trials: list[TrialRow]
+    errors: list[ErrorRow]
+
+
+@dataclass(frozen=True)
+class Tally:
+    task_id: str
+    graded: int
+    passed: int
+    errors: int
+
+    @property
+    def rate(self) -> float | None:
+        return self.passed / self.graded if self.graded else None
+
+
+# ------------------------------------------------------------ counting
+
+
+def error_pairs(trials: Iterable[TrialRow], errors: Iterable[ErrorRow]) -> set[tuple[str, int]]:
+    """(task, trial) pairs that have an error row and no trial row."""
+    graded = {(row.task_id, row.trial) for row in trials}
+    return {(row.task_id, row.trial) for row in errors} - graded
+
+
+def tallies(run: RunData, task_ids: Iterable[str]) -> list[Tally]:
+    """Per-task counts for the given tasks, sorted by task id."""
+    errored = error_pairs(run.trials, run.errors)
+    result = []
+    for task_id in sorted(set(task_ids)):
+        rows = [row for row in run.trials if row.task_id == task_id]
+        result.append(
+            Tally(
+                task_id=task_id,
+                graded=len(rows),
+                passed=sum(1 for row in rows if row.grade == "pass"),
+                errors=sum(1 for pair in errored if pair[0] == task_id),
+            )
+        )
+    return result
+
+
+def run_task_ids(run: RunData) -> set[str]:
+    """Every task the run planned or has a row for."""
+    ids = set(run.manifest.task_ids)
+    ids.update(row.task_id for row in run.trials)
+    ids.update(row.task_id for row in run.errors)
+    return ids
+
+
+def graded_task_ids(run: RunData) -> set[str]:
+    return {row.task_id for row in run.trials}
+
+
+# ------------------------------------------------------------ formulas
+
+
+def wilson(passed: int, graded: int) -> list[float] | None:
+    """95% Wilson score interval on passed over graded trials (z = 1.96)."""
+    if graded == 0:
+        return None
+    p = passed / graded
+    denom = 1 + Z**2 / graded
+    centre = (p + Z**2 / (2 * graded)) / denom
+    half = Z * math.sqrt(p * (1 - p) / graded + Z**2 / (4 * graded**2)) / denom
+    return [max(0.0, centre - half), min(1.0, centre + half)]
+
+
+def pass_at_k_task(n: int, c: int, k: int) -> float:
+    """1 - C(n-c, k) / C(n, k): the chance that at least one of k drawn trials passed."""
+    return 1 - math.comb(n - c, k) / math.comb(n, k)
+
+
+def pass_hat_k_task(n: int, c: int, k: int) -> float:
+    """C(c, k) / C(n, k): the chance that all of k drawn trials passed. Never rate ** k."""
+    return math.comb(c, k) / math.comb(n, k)
+
+
+def mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def t_value(df: int) -> float:
+    """Two-sided 95% Student's t for df degrees of freedom; 1.96 above 30."""
+    if df < 1:
+        raise ValueError(f"degrees of freedom must be at least 1, got {df}")
+    return T_TABLE[df - 1] if df <= len(T_TABLE) else Z
+
+
+def guardrails(trials: list[TrialRow]) -> dict[str, Any]:
+    costs = [row.cost_usd for row in trials if row.cost_usd is not None]
+    latencies = [row.latency_ms for row in trials if row.latency_ms is not None]
+    turns = [float(row.turns) for row in trials if row.turns is not None]
+    return {
+        "cost_usd_total": sum(costs) if costs else 0,
+        "cost_usd_mean": mean(costs),
+        "cost_reported": len(costs),
+        "latency_ms_mean": mean(latencies),
+        "latency_reported": len(latencies),
+        "turns_mean": mean(turns),
+        "turns_reported": len(turns),
+    }
+
+
+# ------------------------------------------------------------ blocks
+
+
+def block(run: RunData, task_ids: Iterable[str]) -> dict[str, Any]:
+    """The metrics block (SPEC section 10) over the given tasks of one run."""
+    chosen = set(task_ids)
+    k = run.manifest.k
+    per_task = tallies(run, chosen)
+    graded = sum(t.graded for t in per_task)
+    passed = sum(t.passed for t in per_task)
+    included = [t for t in per_task if t.graded >= k]
+    return {
+        "tasks": sum(1 for t in per_task if t.graded + t.errors > 0),
+        "graded": graded,
+        "passed": passed,
+        "errors": sum(t.errors for t in per_task),
+        "mean_pass_rate": passed / graded if graded else None,
+        "wilson_trials": wilson(passed, graded),
+        "k": k,
+        "pass_at_k": mean([pass_at_k_task(t.graded, t.passed, k) for t in included]),
+        "pass_hat_k": mean([pass_hat_k_task(t.graded, t.passed, k) for t in included]),
+        "tasks_excluded": len(per_task) - len(included),
+        "per_task": [
+            {
+                "task_id": t.task_id,
+                "graded": t.graded,
+                "passed": t.passed,
+                "errors": t.errors,
+                "rate": t.rate,
+            }
+            for t in per_task
+        ],
+        "guardrails": guardrails([row for row in run.trials if row.task_id in chosen]),
+    }
+
+
+def split_blocks(
+    run: RunData, task_ids: set[str], splits: Mapping[str, Split]
+) -> dict[str, dict[str, Any]]:
+    """One block per split. A task with no current task file has no split and is left out."""
+    return {
+        name: block(run, {task_id for task_id in task_ids if splits.get(task_id) == name})
+        for name in SPLITS
+    }
+
+
+def run_report(run: RunData, splits: Mapping[str, Split]) -> dict[str, Any]:
+    """`metrics RUN_ID --json`."""
+    ids = run_task_ids(run)
+    manifest = run.manifest
+    return {
+        "run_id": manifest.run_id,
+        "set_version": manifest.set_version,
+        "agent_label": manifest.agent_label,
+        "k": manifest.k,
+        "status": manifest.status,
+        "overall": block(run, ids),
+        "splits": split_blocks(run, ids, splits),
+    }
+
+
+# ------------------------------------------------------------ comparison
+
+
+def paired(rates_a: list[float], rates_b: list[float]) -> dict[str, Any]:
+    """Mean of d = rate_B - rate_A over shared tasks, with a 95% Student's t interval."""
+    ds = [b - a for a, b in zip(rates_a, rates_b, strict=True)]
+    m = len(ds)
+    centre = mean(ds)
+    if centre is None or m < 2:
+        return {"m": m, "mean": centre, "low": None, "high": None}
+    if len(set(ds)) == 1:
+        sd = 0.0
+    else:
+        sd = math.sqrt(sum((d - centre) ** 2 for d in ds) / (m - 1))
+    half = t_value(m - 1) * sd / math.sqrt(m)
+    return {"m": m, "mean": centre, "low": centre - half, "high": centre + half}
+
+
+def flips(shared: list[str], a: Mapping[str, float], b: Mapping[str, float]) -> dict[str, Any]:
+    """Tasks at rate 1.0 in one run and below 1.0 in the other, sorted by task id."""
+    pass_to_fail = [t for t in shared if a[t] == 1.0 and b[t] < 1.0]
+    fail_to_pass = [t for t in shared if a[t] < 1.0 and b[t] == 1.0]
+    return {
+        "pass_to_fail": [{"task_id": t, "rate_a": a[t], "rate_b": b[t]} for t in pass_to_fail],
+        "fail_to_pass": [{"task_id": t, "rate_a": a[t], "rate_b": b[t]} for t in fail_to_pass],
+    }
+
+
+def noise_floor_value(paired_mean: float) -> float:
+    """The value stored by `--save-noise-floor`: the absolute mean paired difference."""
+    return abs(paired_mean)
+
+
+def noise_verdict(paired_mean: float | None, floor: float | None) -> str:
+    if paired_mean is None or floor is None:
+        return "unknown"
+    return "inside" if abs(paired_mean) <= floor else "outside"
+
+
+def triage_counts(trials: Iterable[TrialRow], task_ids: set[str]) -> dict[str, int]:
+    """Failed trials on the given tasks by triage bucket; every bucket listed, 0 when none."""
+    counts = dict.fromkeys(TRIAGE_KEYS, 0)
+    for row in trials:
+        if row.task_id in task_ids and row.grade == "fail":
+            counts[row.triage or UNTRIAGED] += 1
+    return counts
+
+
+def warnings(a: RunManifest, b: RunManifest) -> list[str]:
+    codes = []
+    if a.set_version != b.set_version:
+        codes.append("set_version_differs")
+    judge_a = None if a.sockets.judge is None else a.sockets.judge.identity
+    judge_b = None if b.sockets.judge is None else b.sockets.judge.identity
+    if judge_a != judge_b:
+        codes.append("judge_differs")
+    if a.k != b.k:
+        codes.append("k_differs")
+    if a.status == "running" or b.status == "running":
+        codes.append("run_incomplete")
+    return codes
+
+
+def rates(run: RunData, task_ids: list[str]) -> dict[str, float]:
+    """Pass rate per task; every given task must have at least one graded trial."""
+    result = {}
+    for tally in tallies(run, task_ids):
+        if tally.rate is None:
+            raise ValueError(f"task {tally.task_id!r} has no graded trial")
+        result[tally.task_id] = tally.rate
+    return result
+
+
+def diff_report(
+    a: RunData,
+    b: RunData,
+    splits: Mapping[str, Split],
+    stored_floor: float | None,
+) -> dict[str, Any]:
+    """`diff A B --json`. `stored_floor` is the stored noise floor for B's set version, if any."""
+    graded_a, graded_b = graded_task_ids(a), graded_task_ids(b)
+    shared = sorted(graded_a & graded_b)
+    shared_set = set(shared)
+    rates_a, rates_b = rates(a, shared), rates(b, shared)
+    pair = paired([rates_a[t] for t in shared], [rates_b[t] for t in shared])
+    same_version = a.manifest.set_version == b.manifest.set_version
+    floor = stored_floor if same_version else None
+    return {
+        "a": side(a, shared_set, splits),
+        "b": side(b, shared_set, splits),
+        "shared_tasks": len(shared),
+        "only_a": sorted(graded_a - graded_b),
+        "only_b": sorted(graded_b - graded_a),
+        "paired": pair,
+        "flips": flips(shared, rates_a, rates_b),
+        "noise_floor": {"value": floor, "verdict": noise_verdict(pair["mean"], floor)},
+        "triage": {
+            "a": triage_counts(a.trials, shared_set),
+            "b": triage_counts(b.trials, shared_set),
+        },
+        "warnings": warnings(a.manifest, b.manifest),
+    }
+
+
+def side(run: RunData, shared: set[str], splits: Mapping[str, Split]) -> dict[str, Any]:
+    manifest = run.manifest
+    return {
+        "run_id": manifest.run_id,
+        "agent_label": manifest.agent_label,
+        "note": manifest.note,
+        "set_version": manifest.set_version,
+        "overall": block(run, shared),
+        "splits": split_blocks(run, shared, splits),
+    }

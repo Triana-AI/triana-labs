@@ -12,12 +12,17 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import ValidationError
 
-from triana_evals.formats import Model, SocketRef, compact_json, describe_validation_error
+from triana_evals.formats import (
+    SocketRef,
+    SocketResponse,
+    compact_json,
+    describe_validation_error,
+)
 
 FailureReason = Literal["socket_exit", "socket_timeout", "socket_bad_json", "socket_bad_shape"]
 STDERR_TAIL = 2000
 
-R = TypeVar("R", bound=Model)
+R = TypeVar("R", bound=SocketResponse)
 
 
 class SocketError(Exception):

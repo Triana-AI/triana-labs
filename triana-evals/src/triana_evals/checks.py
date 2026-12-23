@@ -180,9 +180,26 @@ def state(check: StateCheck, evidence: Evidence) -> Outcome:
         actual = _lookup(evidence.end_state, key)
         if actual is _MISSING:
             return fail(f"end_state has no {key!r}")
-        if actual != expected:
+        if not json_equal(actual, expected):
             return fail(f"end_state {key!r} is {actual!r}, expected {expected!r}")
     return PASS
+
+
+def json_equal(left: Any, right: Any) -> bool:
+    """JSON equality, strict by type at every depth: a bool is not a number, 1 equals 1.0."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left == right
+    if isinstance(left, int | float) and isinstance(right, int | float):
+        return left == right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            json_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(json_equal(left[k], right[k]) for k in left)
+    if isinstance(left, str) and isinstance(right, str):
+        return left == right
+    return left is None and right is None
 
 
 def judge_check(check: JudgeCheck, evidence: Evidence, judge: Socket | None) -> Outcome:

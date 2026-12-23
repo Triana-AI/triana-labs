@@ -243,14 +243,16 @@ def test_k2_pass_at_and_hat(tmp_path: Path, set_dir: Path, work: Path) -> None:
     seed(set_dir, work, *tasks_t("a", "b", "c", "d"))
     out = {
         "a": ["pass", "pass"],
-        "b": ["pass", "fail"],
-        "c": ["fail", "pass"],
+        "b": ["pass", "pass"],
+        "c": ["pass", "fail"],
         "d": ["fail", "fail"],
     }
     make_run(tmp_path, set_dir, "r1", out)
     block = metrics(set_dir, "r1")["overall"]
+    # mean_pass_rate = 5/8; pass@2 = (1+1+1+0)/4; pass^2 = (1+1+0+0)/4 = 1/2, not (5/8)**2
+    assert block["mean_pass_rate"] == pytest.approx(5 / 8)
     assert block["pass_at_k"] == pytest.approx(3 / 4)
-    assert block["pass_hat_k"] == pytest.approx(1 / 4)
+    assert block["pass_hat_k"] == pytest.approx(1 / 2)
     assert block["pass_hat_k"] != pytest.approx(block["mean_pass_rate"] ** 2)
 
 

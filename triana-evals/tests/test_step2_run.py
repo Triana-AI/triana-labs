@@ -748,10 +748,11 @@ def failing_trial_one_agent(tmp_path: Path, log: Path, flag: Path) -> Path:
 
 def test_resume_runs_only_missing_trials(tmp_path: Path, set_dir: Path, work: Path) -> None:
     seed(set_dir, work, make_task("a1"), make_task("b2"))
-    log1, log2 = tmp_path / "log1.jsonl", tmp_path / "log2.jsonl"
+    log = tmp_path / "log.jsonl"
     flag = tmp_path / "fail.flag"
     flag.write_text("x")
-    r = do_run(set_dir, failing_trial_one_agent(tmp_path, log1, flag), k=2)
+    agent = failing_trial_one_agent(tmp_path, log, flag)
+    r = do_run(set_dir, agent, k=2)
     assert r.returncode == 0, r.stderr
     before = trials(set_dir, "r1")
     assert sorted((t["task_id"], t["trial"]) for t in before) == [("a1", 0), ("b2", 0)]
@@ -760,13 +761,14 @@ def test_resume_runs_only_missing_trials(tmp_path: Path, set_dir: Path, work: Pa
         ("b2", 1),
     ]
 
-    healthy = logging_agent(tmp_path, log2, {"reply": "sorry"}, name="healthy")
+    calls_before = len(read_jsonl(log))
+    flag.unlink()
     r2 = cli(
         "run",
         "--resume",
         "r1",
         "--agent",
-        agent_command(healthy),
+        agent_command(agent),
         "--k",
         "2",
         "--label",
@@ -775,7 +777,7 @@ def test_resume_runs_only_missing_trials(tmp_path: Path, set_dir: Path, work: Pa
         set_dir,
     )
     assert r2.returncode == 0, r2.stderr
-    called = sorted(req["trial_id"] for req in read_jsonl(log2))
+    called = sorted(req["trial_id"] for req in read_jsonl(log)[calls_before:])
     assert called == ["r1/a1/1", "r1/b2/1"]
 
     after = trials(set_dir, "r1")

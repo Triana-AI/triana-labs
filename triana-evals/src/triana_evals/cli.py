@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from triana_evals import runner, store
-from triana_evals.formats import ChangelogLine, InputError
+from triana_evals import metrics, runner, store
+from triana_evals.formats import ChangelogLine, InputError, NoiseFloorEntry, Split
+from triana_evals.metrics import RunData
 from triana_evals.sockets import Socket
 
 
@@ -44,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     add_tasks_commands(commands)
     add_run_command(commands)
+    add_metrics_commands(commands)
     return parser
 
 
@@ -177,3 +179,183 @@ def run_run(args: argparse.Namespace) -> Output:
         f"({summary.passed} passed, {summary.failed} failed), {summary.errors} error(s)"
     )
     return Output(data=data, text=text)
+
+
+def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    show = commands.add_parser("metrics", parents=[set_options()], help="metrics of one run")
+    show.add_argument("run_id")
+    show.set_defaults(handler=run_metrics)
+
+    diff = commands.add_parser("diff", parents=[set_options()], help="compare two runs")
+    diff.add_argument("run_a")
+    diff.add_argument("run_b")
+    diff.add_argument(
+        "--save-noise-floor",
+        action="store_true",
+        help="store the absolute mean paired difference as the set version's noise floor",
+    )
+    diff.set_defaults(handler=run_diff)
+
+
+def task_splits(set_dir: Path) -> dict[str, Split]:
+    """The split of every task that still has a task file (retired tasks keep theirs)."""
+    return {task.id: task.split for task in store.load_tasks(set_dir)}
+
+
+def run_metrics(args: argparse.Namespace) -> Output:
+    run = runner.load_run(args.set, args.run_id)
+    report = metrics.run_report(run, task_splits(args.set))
+    return Output(data=report, text=render_metrics(report))
+
+
+def run_diff(args: argparse.Namespace) -> Output:
+    a = runner.load_run(args.set, args.run_a)
+    b = runner.load_run(args.set, args.run_b)
+    stored = store.load_noise_floor(args.set).entries.get(b.manifest.set_version)
+    report = metrics.diff_report(
+        a, b, task_splits(args.set), None if stored is None else stored.value
+    )
+    if args.save_noise_floor:
+        report["noise_floor_saved"] = save_noise_floor(args.set, a, b, report["paired"]["mean"])
+    return Output(data=report, text=render_diff(report))
+
+
+def save_noise_floor(
+    set_dir: Path, a: RunData, b: RunData, paired_mean: float | None
+) -> dict[str, Any]:
+    """Validate that the two runs measure noise only, then store the floor."""
+    if a.manifest.set_version != b.manifest.set_version:
+        raise InputError("--save-noise-floor needs both runs on the same set version")
+    if a.manifest.agent_label != b.manifest.agent_label:
+        raise InputError("--save-noise-floor needs both runs to have the same agent_label")
+    for run in (a, b):
+        if run.manifest.status != "complete":
+            raise InputError(
+                f"--save-noise-floor needs complete runs; {run.manifest.run_id!r} is not"
+            )
+    if paired_mean is None:
+        raise InputError("--save-noise-floor needs at least one shared task")
+    value = metrics.noise_floor_value(paired_mean)
+    entry = NoiseFloorEntry(
+        value=value, run_a=a.manifest.run_id, run_b=b.manifest.run_id, time=store.utc_now()
+    )
+    replaced = store.save_noise_floor(set_dir, a.manifest.set_version, entry)
+    return {"value": value, "replaced": replaced}
+
+
+# ------------------------------------------------------------ text rendering
+
+
+INDEPENDENCE_NOTE = "trials of one task are not independent, so the true interval is wider"
+
+
+def number(value: float | None, digits: int = 3) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
+def render_block(name: str, block: dict[str, Any], *, per_task: bool) -> list[str]:
+    if block["tasks"] == 0:
+        return [f"{name}: no graded trials and no errors"]
+    k = block["k"]
+    graded = block["graded"]
+    excluded = block["tasks_excluded"]
+    wilson = block["wilson_trials"]
+    interval = "n/a" if wilson is None else f"{number(wilson[0])} to {number(wilson[1])}"
+    counts = (
+        f"{name}: {block['passed']} of {graded} graded trials passed "
+        f"(mean pass rate {number(block['mean_pass_rate'])}); {block['tasks']} task(s); "
+        f"{block['errors']} error(s), not in any denominator"
+    )
+    pass_k = (
+        f"  pass@{k}: {number(block['pass_at_k'])}, pass^{k}: {number(block['pass_hat_k'])} "
+        f"over {len(block['per_task']) - excluded} task(s); "
+        f"tasks_excluded {excluded} (fewer than {k} graded trials)"
+    )
+    lines = [
+        counts,
+        f"  wilson_trials 95% interval: {interval} ({INDEPENDENCE_NOTE})",
+        pass_k,
+        render_guardrails(block["guardrails"], graded),
+    ]
+    if per_task:
+        lines += [
+            f"  {row['task_id']}: {row['passed']} of {row['graded']} passed "
+            f"(rate {number(row['rate'])}), {row['errors']} error(s)"
+            for row in block["per_task"]
+        ]
+    return lines
+
+
+def render_guardrails(guard: dict[str, Any], graded: int) -> str:
+    cost = (
+        f"cost total {guard['cost_usd_total']:.4f} USD, mean {number(guard['cost_usd_mean'], 4)} "
+        f"USD ({guard['cost_reported']} of {graded} trials reported)"
+    )
+    latency = (
+        f"latency mean {number(guard['latency_ms_mean'], 1)} ms "
+        f"({guard['latency_reported']} of {graded} reported)"
+    )
+    turns = (
+        f"turns mean {number(guard['turns_mean'], 2)} "
+        f"({guard['turns_reported']} of {graded} reported)"
+    )
+    return f"  guardrails: {cost}; {latency}; {turns}"
+
+
+def render_metrics(report: dict[str, Any]) -> str:
+    header = (
+        f"run {report['run_id']}: agent {report['agent_label']}, "
+        f"set version {report['set_version']}, k {report['k']}, status {report['status']}"
+    )
+    lines = [header]
+    if report["status"] != "complete":
+        lines.append("warning: this run is incomplete; the numbers cover only finished trials")
+    lines += render_block("overall", report["overall"], per_task=True)
+    for name, block in report["splits"].items():
+        lines += render_block(f"split {name}", block, per_task=False)
+    return "\n".join(lines)
+
+
+def render_diff(report: dict[str, Any]) -> str:
+    a, b = report["a"], report["b"]
+    header = (
+        f"diff A={a['run_id']} B={b['run_id']}: {report['shared_tasks']} shared task(s); "
+        f"only in A: {', '.join(report['only_a']) or '-'}; "
+        f"only in B: {', '.join(report['only_b']) or '-'}"
+    )
+    lines = [header]
+    lines += [f"warning: {code}" for code in report["warnings"]]
+    for tag, run in (("A", a), ("B", b)):
+        lines.append(
+            f"{tag} {run['run_id']}: agent {run['agent_label']}, set version {run['set_version']}, "
+            f"note: {run['note'] or '-'}"
+        )
+    lines += render_paired(report["paired"])
+    floor = report["noise_floor"]
+    lines.append(f"noise floor: {number(floor['value'])}, verdict {floor['verdict']}")
+    for kind in ("pass_to_fail", "fail_to_pass"):
+        flipped = report["flips"][kind]
+        shown = ", ".join(
+            f"{x['task_id']} ({number(x['rate_a'])} -> {number(x['rate_b'])})" for x in flipped
+        )
+        lines.append(f"{kind}: {len(flipped)} task(s){': ' + shown if shown else ''}")
+    for tag in ("a", "b"):
+        counts = report["triage"][tag]
+        shown = ", ".join(f"{name} {count}" for name, count in counts.items())
+        lines.append(f"failures by triage bucket ({tag.upper()}): {shown}")
+    for tag, run in (("A", a), ("B", b)):
+        lines += render_block(f"{tag} overall (shared tasks)", run["overall"], per_task=False)
+        for name, block in run["splits"].items():
+            lines += render_block(f"{tag} split {name}", block, per_task=False)
+    saved = report.get("noise_floor_saved")
+    if saved is not None:
+        note = "replaced the older value" if saved["replaced"] else "no older value"
+        lines.append(f"noise floor saved: {number(saved['value'])} ({note})")
+    return "\n".join(lines)
+
+
+def render_paired(pair: dict[str, Any]) -> list[str]:
+    head = f"paired difference (B - A) over {pair['m']} shared task(s): mean {number(pair['mean'])}"
+    if pair["low"] is None:
+        return [f"{head}; no interval (needs at least 2 shared tasks)"]
+    return [f"{head}; 95% t interval {number(pair['low'])} to {number(pair['high'])}"]

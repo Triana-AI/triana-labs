@@ -33,7 +33,8 @@ from triana_evals.formats import (
     read_json_object,
     to_data,
 )
-from triana_evals.sockets import Socket, SocketError, socket_ref
+from triana_evals.metrics import RunData
+from triana_evals.sockets import Socket, SocketError, identity, socket_ref
 
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MANIFEST = "manifest.json"
@@ -62,7 +63,7 @@ def run_dir(set_dir: Path, run_id: str) -> Path:
 
 
 def default_run_id(label: str, now: datetime) -> str:
-    return f"{now.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^a-z0-9._-]', '-', label)}"
+    return f"{now.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^a-z0-9._-]', '-', label.lower())}"
 
 
 def check_run_id(run_id: str) -> None:
@@ -125,6 +126,7 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
     if not path.is_file():
         raise InputError(f"no run {run_id!r} to resume")
     manifest = parse_model(RunManifest, read_json_object(path), str(path))
+    check_same_sockets(manifest, sockets)
     tasks = store.load_tasks(set_dir)
     current = store.set_version(tasks)
     if current != manifest.set_version:
@@ -140,6 +142,22 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
     manifest = manifest.model_copy(update={"status": "running", "ended_at": None})
     _write_manifest(directory, manifest)
     return _finish(set_dir, manifest, selected, done=done, sockets=sockets)
+
+
+def check_same_sockets(manifest: RunManifest, sockets: RunSockets) -> None:
+    """One run is one agent: a resume must use the agent and judge the run started with."""
+    pairs = (
+        ("agent", manifest.sockets.agent, sockets.agent),
+        ("judge", manifest.sockets.judge, sockets.judge),
+    )
+    for name, stored, given in pairs:
+        stored_identity = None if stored is None else stored.identity
+        given_identity = None if given is None else identity(given.command)
+        if stored_identity != given_identity:
+            raise InputError(
+                f"--{name} identity {given_identity} differs from run "
+                f"{manifest.run_id!r}'s {name} identity {stored_identity}"
+            )
 
 
 def _finish(
@@ -239,6 +257,21 @@ def _append(path: Path, row: Model) -> None:
     """Append one row and flush it, so a crash loses at most the trial in flight."""
     with path.open("a", encoding="utf-8") as handle:
         handle.write(compact_json(to_data(row)) + "\n")
+
+
+def load_run(set_dir: Path, run_id: str) -> RunData:
+    """A saved run: manifest, trial rows and error rows. An unknown run id is bad input."""
+    check_run_id(run_id)
+    directory = run_dir(set_dir, run_id)
+    path = directory / MANIFEST
+    if not path.is_file():
+        raise InputError(f"no run {run_id!r}")
+    manifest = parse_model(RunManifest, read_json_object(path), str(path))
+    return RunData(
+        manifest=manifest,
+        trials=read_trial_rows(directory),
+        errors=read_error_rows(directory),
+    )
 
 
 def read_trial_rows(directory: Path) -> list[TrialRow]:

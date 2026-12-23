@@ -13,6 +13,8 @@ from triana_evals.formats import (
     SCHEMA,
     ChangelogLine,
     InputError,
+    NoiseFloorEntry,
+    NoiseFloorFile,
     Task,
     compact_json,
     file_json,
@@ -22,6 +24,7 @@ from triana_evals.formats import (
 )
 
 CHANGELOG = "CHANGELOG.jsonl"
+NOISE_FLOOR = "noise_floor.json"
 
 
 def utc_now() -> str:
@@ -126,3 +129,22 @@ def write_atomic(path: Path, text: str) -> None:
     except BaseException:
         Path(temp_name).unlink(missing_ok=True)
         raise
+
+
+def load_noise_floor(set_dir: Path) -> NoiseFloorFile:
+    """The stored noise floors; a missing file holds none."""
+    path = set_dir / NOISE_FLOOR
+    if not path.exists():
+        return NoiseFloorFile(schema=SCHEMA, entries={})
+    return parse_model(NoiseFloorFile, read_json_object(path), str(path))
+
+
+def save_noise_floor(set_dir: Path, version: str, entry: NoiseFloorEntry) -> bool:
+    """Store the floor for a set version, replacing any older one. Returns whether it replaced."""
+    floors = load_noise_floor(set_dir)
+    replaced = version in floors.entries
+    entries = {**floors.entries, version: entry}
+    updated = NoiseFloorFile(schema=SCHEMA, entries=entries)
+    set_dir.mkdir(parents=True, exist_ok=True)
+    write_atomic(set_dir / NOISE_FLOOR, file_json(to_data(updated)))
+    return replaced

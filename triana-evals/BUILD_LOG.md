@@ -96,3 +96,53 @@ tests first, then the fix.
 **Known gaps.** A half-written last line in `trials.jsonl` after a hard crash makes resume stop with
 a clear error instead of repairing the file. Process-group kill is POSIX only. Trials run one at a
 time; there is no concurrency option.
+
+## Step 3: metrics, diff, noise floor, and the four step 2 corrections (2026-12-24)
+
+**Built.** `metrics.py` (pure arithmetic, no file reads): per-task tallies, mean pass rate, pass@k
+and pass^k by the combinatorial formulas, Wilson interval, guardrails, paired difference with the
+t table, flips, noise-floor verdict, triage counts. Commands `metrics RUN_ID` and
+`diff A B [--save-noise-floor]`, and the `noise_floor.json` file. The four step 2 defects are fixed.
+
+**Roles.** Tests by an independent test author (Sonnet) and frozen first: 37 of 51 failed for
+missing behaviour. Code by an independent implementation author (Opus), who did not edit tests.
+Verification by the orchestrator.
+
+**Test defects found by the implementation author.** Both were checked against the SPEC by a test
+author, who confirmed and fixed them; no assertion was weakened.
+
+| Test | Defect | Fix |
+|---|---|---|
+| `test_k2_pass_at_and_hat` | Asserted pass^2 = 1/4 and also pass^2 != rate^2, but the fixture's rate was 0.5 | New fixture: rate 5/8, pass^2 1/2 |
+| `test_resume_runs_only_missing_trials` (step 2) | Resumed with a different agent command, which the new correction refuses | Resumes with the same command |
+
+**Verified.**
+
+| Check | Result |
+|---|---|
+| ruff, ruff format, mypy strict | Clean |
+| Tests for steps 1 to 3, Python 3.14 and 3.11 | 186 of 186 pass on both |
+| Files changed by the implementation author | Only `src/triana_evals/` |
+| Wilson interval by hand for 39 of 57 | 0.555 to 0.790, matches |
+| Paired difference by hand, 100 of 102 against 59 of 102 over 34 tasks of 3 trials | -0.402, matches |
+| pass@2 with one task excluded for having 1 graded trial | 13 of 23 tasks, matches; `tasks_excluded` 1 |
+| Replay of an archived benchmark run through a no-model socket | 39 of 57, equal to the number the original run recorded |
+| Same agent run twice, three different agents | Noise floors 0.000, 0.008, 0.021; saved per set version |
+| Planted regressions against those noise floors | Verdict `outside` on three; `inside` on one whose pass count did not change |
+| `--save-noise-floor` with two different agent labels | Refused, exit 2, file unchanged |
+| `diff` with an unknown run id | Exit 2, no traceback |
+
+**Against the spec.**
+
+| SPEC item | State |
+|---|---|
+| Section 7 metrics and guardrails | Done and tested |
+| `metrics`, `diff`, `--save-noise-floor`, warnings | Done and tested; `run_incomplete` and `judge_differs` warnings are implemented but have no frozen test |
+| Corrections 1 to 4 from step 2 | Done and tested (19 cases) |
+| Triage buckets in `diff` | Counted; every failure is `untriaged` until `triage` exists (step 5) |
+
+**Known gaps.** The noise floor comes from one pair of runs. With a pair that happens to agree
+exactly it is 0, and then any non-zero difference reads `outside`; the t interval printed beside it
+is the safer guide. One real case showed this: a difference of -0.19 was `outside` while its
+interval, -0.40 to 0.02, included zero. Text output of `metrics` lists every task and is long for
+large sets.
