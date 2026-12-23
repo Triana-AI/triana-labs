@@ -258,3 +258,28 @@ These settle questions raised while the tests were written. They are part of the
   Filters on `tasks list` never change the reported set version.
 - All timestamps are UTC, ISO 8601, to the second, ending in `Z`.
 - A malformed JSON input file exits 2. Error messages go to standard error and name the problem.
+
+### Clarifications for `run` (step 2)
+
+- Tasks run in id order, trials in order, one at a time. The manifest is written first with
+  `status: running` and `ended_at: null`, and rewritten at the end with `status: complete`.
+- Without `--run-id` the id is `<YYYYMMDD>-<HHMMSS>-<label>` in UTC, with every character of the
+  label outside `[a-z0-9._-]` replaced by `-`. A run id must match `[A-Za-z0-9][A-Za-z0-9._-]*`.
+- `run` prints a short summary. With `--json` it prints
+  `{run_id, graded, passed, failed, errors}`.
+- A selection with no active task (empty set, only retired tasks, or an empty split) exits 2.
+- `max_turns` and `state` ignore `scope`.
+- The agent response's `tool_calls` have the same shape as a message's; `result` may be absent.
+- `turns` in a trial row is the number of assistant messages in the conversation including the new
+  reply.
+- A transcript file is `{schema, run_id, task_id, trial, messages, end_state}`, where `messages` is
+  the task conversation followed by the new assistant message.
+- An error caused by a check has `reason: check_error`; `detail` names the check id and one of
+  `state_missing_end_state`, `judge_socket_missing`, `judge_socket_failed`, `regex_invalid`. If a
+  trial has both a failed check and an errored check it is an error.
+- `errors.jsonl` is append-only, also across `--resume`. A (task, trial) counts as an error only
+  while it has an error row and no trial row.
+- `run --resume RUN_ID` takes `k`, label, note, split and the task list from the manifest; the same
+  options given again are accepted and ignored. If the current set version differs from the
+  manifest's, it exits 2. `--agent`, `--judge`, `--timeout` and `--retries` are taken from the
+  command line.

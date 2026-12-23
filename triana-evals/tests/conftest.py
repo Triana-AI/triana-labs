@@ -108,3 +108,22 @@ def work(tmp_path: Path) -> Path:
 def add_task(set_dir: Path, work: Path, task: dict[str, Any], reason: str = "seed") -> CliResult:
     f = write_json(work / f"{task['id']}.in.json", task)
     return cli("tasks", "add", f, "--reason", reason, "--set", set_dir)
+
+
+def write_agent(tmp_path: Path, name: str, body: str) -> Path:
+    """Write a stub socket script.
+
+    The stub has already read the request JSON from stdin into `req` when `body` runs.
+    `body` must print the response itself. `json`, `sys`, `os`, `time` and `hashlib` are imported.
+    """
+    path = Path(tmp_path) / f"{name}.py"
+    header = "import hashlib, json, os, sys, time\nreq = json.load(sys.stdin)\n"
+    path.write_text(header + body + "\n", encoding="utf-8")
+    return path
+
+
+def agent_command(script: str | Path) -> str:
+    """The shell command string that runs a stub script."""
+    import shlex
+
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"
