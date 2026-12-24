@@ -645,3 +645,104 @@ the same total but four flipped tasks stored a floor of 0, because signed differ
 - A trial that `run --resume` or `rejudge` actually runs and that ends as an error gets a progress
   line with outcome `error`.
 - `diff A B` without `--save-noise-floor` still exits 0 with fewer than 2 shared tasks, as before.
+
+## 13. Dashboard, time split, check time limit, install script (step 9)
+
+Why: the owner wants the tool reasonably usable by any coding agent, wants to see results on one
+page, wants to see what takes the time, and will run the same trial with three coding agents and
+compare them. A slow regular expression also hung `grade-traces` for over two minutes.
+
+### 13.1 `dashboard`
+
+`triana-evals dashboard --set DIR [--set DIR ...] --out FILE [--title TEXT] [--force] [--json]`
+
+- Writes one self-contained HTML file. No network: no `http://` or `https://` URL anywhere in the
+  file, no external script, stylesheet, font or image. Works when opened from disk.
+- `--set` may be given more than once. Each value is `DIR` or `NAME=DIR`. The display name is
+  `NAME`, or the directory's base name. Two sets with the same display name: exit 2.
+- Refuses an existing `--out` file with exit 2 unless `--force`. A missing set directory: exit 2.
+  A set with no runs is still shown, with an empty run list.
+- The file holds the data once, as JSON, inside
+  `<script type="application/json" id="triana-evals-data">`. The page is drawn from that element.
+  `--json` prints the same object on stdout (the file is still written).
+- Text output: `wrote dashboard for N set(s), M run(s) to FILE`.
+
+Data object:
+
+```
+{"schema": "triana-evals/1", "title": TEXT, "generated_at": ISO_TIME,
+ "sets": [{"name", "set_version", "tasks": {"tune": n, "held_out": n, "regression": n, "retired": n},
+           "noise_floor": [{"key", "value", "method", "run_a", "run_b"}],
+           "runs": [RUN...], "grid": {"task_ids": [...], "cells": {RUN_ID: {TASK_ID: CELL}}}}]}
+```
+
+`RUN`: `run_id`, `agent_label`, `status`, `k`, `set_version`, `judge_identity` (null when no judge),
+`rejudged_from`, `started_at`, `ended_at`, `wall_seconds` (ended minus started, null when either is
+missing), `graded`, `passed`, `errors`, `pass_rate` (null when `graded` is 0), `interval`
+(`[low, high]` of the Wilson interval on trials, or null), `pass_at_k`, `pass_hat_k`,
+`cost_usd_total`, `time` (13.2). Runs are ordered by `started_at`, oldest first.
+Counts cover every split together.
+
+`CELL`: `{"graded": n, "passed": n, "errors": n}` for one task in one run.
+
+Held-out rule: `grid.task_ids` lists only tasks whose current split is `tune` or `regression`.
+Held-out tasks never appear by id anywhere in the data object or the file; they are in the totals
+only. Retired tasks are not in the grid.
+
+Privacy rule: the data object and the file never hold conversation text, reply text, transcript
+text, check reasons, judge reasons, check questions or socket commands.
+
+Page content (drawn by inline script from the data; not tested beyond presence of each section id):
+`id="summary"` one row per set with its latest complete run; `id="runs"` the run table with the
+pass rate, its interval and the noise floor; `id="time"` where the time went; `id="grid"` task by
+run cells. Light and dark themes follow the system setting.
+
+### 13.2 Time split
+
+- `TrialRow` gains `judge_latency_ms: float | null` (default null): the summed wall time of the
+  judge socket calls made while grading that trial, null when no judge check ran. `rejudge` sets it
+  for the new run. Old runs without the field read as null.
+- `latency_ms` keeps its meaning: the agent socket call.
+- `RUN.time` in the dashboard data:
+  `{"agent_ms_total", "agent_ms_mean", "agent_ms_median", "agent_ms_max", "judge_ms_total",
+    "judge_reported", "slowest": [{"task_id", "agent_ms_mean"}]}`.
+  Totals are sums over trial rows that report the value; `judge_reported` is how many rows have a
+  non-null `judge_latency_ms`; `slowest` holds at most 5 tasks, slowest first, held-out tasks
+  left out. With no reported latency every number is null and `slowest` is empty.
+- `metrics` text output gains one line per split with graded trials:
+  `time: agent total S s, median S s, max S s; judge total S s (N of M trials reported)`.
+
+### 13.3 Check time limit
+
+- A `regex` check (and the pattern form of any other code check that takes a pattern) runs under a
+  time limit. Default 5 seconds. `--check-timeout SECONDS` on `run`, `rejudge` and `grade-traces`
+  changes it; a value that is not above 0 exits 2.
+- On time-out the check result is `error` with reason `check_timeout`. It follows the existing rule
+  for a check error: unknown, never pass or fail. The command carries on with the next check.
+- The time-out must hold for a pattern that backtracks without end, for example
+  `(a+)+$` on thirty `a` then `b`: the command returns within the limit plus a small margin.
+
+### 13.4 Install script
+
+- `install.sh` at the package root, executable, POSIX `sh`. It installs the CLI from the package
+  directory it sits in: with `uv tool install` when `uv` is found, else `pipx install`, else
+  `python3 -m pip install --user`. It stops with a clear message when Python is older than 3.11.
+  It ends by printing how to check the install (`triana-evals --help`) and where the agent guide is.
+- It never uses `sudo` and never downloads anything other than Python packages through the chosen
+  installer.
+- README gains an Install section with the one command.
+
+### 13.5 Clarifications for step 9
+
+- Time totals in `RUN.time` cover every split, held-out trials included. Only `slowest` leaves
+  held-out tasks out. Retired tasks are also left out of `slowest`.
+- With no reported latency, `judge_reported` is 0 and every other number in `time` is null.
+- `cost_usd_total` is the sum over rows that report a cost, and 0 when none do.
+- `noise_floor` lists every stored entry of the set, old method or new.
+- `metrics` prints the time line once per split that has graded trials, and once for the overall
+  block when it prints one. Seconds are printed with one decimal place.
+- A check time-out in `run` and `rejudge` gives the existing error row for a check error; its detail
+  names the check id and `check_timeout`.
+- `--check-timeout` takes a decimal number above 0. `0`, a negative number, text and an empty value
+  exit 2.
+- A `NAME=` that equals another set's display name exits 2.

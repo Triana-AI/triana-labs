@@ -35,8 +35,8 @@ from step7_support import (
 
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 TRIAL_KEYS = {
-    "schema", "run_id", "task_id", "trial", "grade", "checks", "cost_usd", "latency_ms", "turns",
-    "triage",
+    "schema", "run_id", "task_id", "trial", "grade", "checks", "cost_usd", "latency_ms",
+    "judge_latency_ms", "turns", "triage",
 }  # fmt: skip
 
 # Source judge: errors on text containing BROKEN, else passes when the text contains GOOD.

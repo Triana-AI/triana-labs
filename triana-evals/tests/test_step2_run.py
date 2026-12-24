@@ -170,6 +170,7 @@ def test_successful_run_manifest_trials_transcripts(
             "checks",
             "cost_usd",
             "latency_ms",
+            "judge_latency_ms",
             "turns",
             "triage",
         }
