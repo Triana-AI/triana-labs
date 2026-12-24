@@ -746,3 +746,74 @@ run cells. Light and dark themes follow the system setting.
 - `--check-timeout` takes a decimal number above 0. `0`, a negative number, text and an empty value
   exit 2.
 - A `NAME=` that equals another set's display name exits 2.
+
+## 14. Dashboard with tabs, run comparison and filters (step 10)
+
+Why: the owner found the one long page hard to use and asked for separate tabs and a page that can
+be worked with, not only read. Section 13 stays in force unless this section says otherwise: one
+self-contained file, no network, no conversation text, held-out tasks never named.
+
+### 14.1 Page layout
+
+Five tabs, shown one at a time. Tab buttons have ids `tab-overview`, `tab-runs`, `tab-compare`,
+`tab-tasks`, `tab-time`. Panels have ids `overview`, `runs`, `compare`, `tasks`, `time`. The
+section 13 ids `summary` and `grid` stay, inside `overview` and `tasks`. The open tab follows the
+address hash (`#runs` and so on), so a tab can be linked and survives a reload. A set picker
+(`id="set-picker"`) above the tabs chooses the set for every tab except Overview, which shows all
+sets.
+
+- Overview: one card per set (latest complete run: passed of graded, pass rate, interval, noise
+  floor, errors) with a small pass-rate-by-run strip, then the section 13 summary table, then a
+  warnings list.
+- Runs: the run table of the chosen set, sortable by any column; choosing a run shows its per-check
+  counts and its errors by reason.
+- Compare: two run pickers (`id="run-a"`, `id="run-b"`); shows the call, the paired difference with
+  its interval against the noise floor, the tasks that flipped each way, and per-check changes.
+- Tasks: the task-by-run grid with a text filter, a filter by health flag and by tag, and a "failing
+  in latest run" switch; choosing a task shows its cells across runs.
+- Time: agent time against judge time per run, wall time, cost per run, slowest tasks.
+
+### 14.2 Data added to the data object
+
+Per set:
+
+- `warnings`: list of `{"code", "run_id"}` (run_id null for a set-level warning). Codes:
+  `no_noise_floor` (no stored entry with the current method for the latest complete run's set
+  version and judge), `judge_unpinned` (a run with a judge check and no lock), `high_error_rate`
+  (errors above 10% of graded plus errors), `run_incomplete`, `single_trial` (k is 1).
+- `pairs`: one entry for every unordered pair of complete runs of the set, `run_a` the older:
+  `{"run_a", "run_b", "comparable", "reason", "shared_tasks", "mean_diff", "interval",
+    "noise_floor", "verdict", "call", "flips": {"pass_to_fail": [ids], "fail_to_pass": [ids]},
+    "flip_counts": {"pass_to_fail": n, "fail_to_pass": n}}`.
+  The numbers come from the same code as `diff A B` (B minus A). `comparable` is false, with
+  `reason` `judge_differs` or `no_shared_tasks`, exactly when `diff` would refuse or has nothing to
+  compare; then every number is null, lists are empty and `call` is `unknown`. `verdict` is the
+  `diff` noise-floor verdict (`inside`, `outside`, `unknown`). `flips` lists hold only tasks that
+  are not held out; `flip_counts` count every flipped task.
+- `call`: `better` when `mean_diff` is above 0, `verdict` is `outside` and the interval does not
+  include 0; `worse` for the mirror case; `cannot_tell` when a noise floor exists and neither holds;
+  `unknown` when there is no usable noise floor or the pair is not comparable.
+- `grid.health`: `{TASK_ID: [flags]}` from the same code as `tasks health`, and `grid.tags`:
+  `{TASK_ID: [tags]}`, both only for tasks in `grid.task_ids`.
+
+Per run:
+
+- `checks`: `[{"check_id", "kind", "passed", "failed", "errors"}]`, counted over trials of tasks
+  that are not held out, ordered by `check_id`.
+- `error_reasons`: `{REASON_CODE: n}` over the run's error rows (the reason code only, never the
+  detail text).
+
+The privacy rule of 13.1 covers the new fields: no check question, no reason text, no error detail.
+
+### 14.3 Clarifications for step 10
+
+- A complete run has `status` `complete`. Other runs are left out of `pairs` and of "latest complete
+  run".
+- For a pair that is not comparable every number is null, `shared_tasks` included.
+- `no_noise_floor` is a set-level warning (`run_id` null). A stored value of 0 counts as present. An
+  entry without `method` does not count. The other warning codes name the run.
+- `judge_unpinned` names a run whose judge socket is set and has no lock, whether or not a task has
+  a judge check.
+- `high_error_rate` needs errors strictly above 10% of graded plus errors.
+- `checks` groups by `check_id` across tasks and lists only checks that ran. `error_reasons` counts
+  every error row of the run, held-out tasks included.

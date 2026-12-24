@@ -264,7 +264,7 @@ def test_noise_floor_entry(world: World, built: tuple[Path, dict[str, Any]]) -> 
 
 def test_grid_lists_only_tune_and_regression_tasks(built: tuple[Path, dict[str, Any]]) -> None:
     grid = built[1]["sets"][0]["grid"]
-    assert set(grid) == {"task_ids", "cells"}
+    assert set(grid) == {"task_ids", "cells", "health", "tags"}
     assert sorted(grid["task_ids"]) == ["reg-b", "tune-a"]
     assert set(grid["cells"]) == {"r1", "r2"}
     assert grid["cells"]["r1"] == {
