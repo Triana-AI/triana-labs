@@ -19,7 +19,8 @@ your judge are shell commands that read one JSON object on stdin and print one o
 | `rejudge` | Grade a finished run's saved transcripts again with a new judge, without calling the agent |
 | `import` | Turn an export into trace files, scrubbing emails and phone numbers first |
 | `grade-traces` | Apply checks to imported traces without calling an agent |
-| `label`, `agree` | Record human grades and measure how often each check agrees with them |
+| `tasks from-trace` | Build a task from an imported trace, cut just before the reply you want to test |
+| `label-queue`, `label`, `agree` | Write a blind sheet of judge decisions for a person to grade, record the grades, and measure how often each check agrees with them; labels made before a check was reworded are reported as stale |
 | `show`, `triage` | Read failed trials (held-out ones withheld) and file each under a cause |
 
 ## Try it
@@ -41,3 +42,7 @@ uv run --python 3.13 pytest -q
 Pin the judge with `--judge-lock FILE` (provider, model, version, prompt file, settings); see `AGENT.md` section 5.
 
 Real traces, model outputs and credentials never go in this repository.
+
+## Licence
+
+MIT. See `LICENSE`.

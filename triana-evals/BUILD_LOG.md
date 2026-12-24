@@ -317,3 +317,54 @@ Known gaps:
 
 Model spend for step 7: 0.14 USD (total 1.04 of a 2 USD limit; the mid-size model's price was not
 known and was counted at a deliberately high guess).
+
+## Step 8: trace to task, blind labelling, stale labels, cold-trial corrections (24 Dec 2026)
+
+Why: the first cold trial (a fresh coding agent with only `AGENT.md`) finished the loop but showed
+that the noise floor read 0.000 while 4 of 12 tasks flipped, that there was no recipe for turning a
+trace into a task, and that `run` printed nothing while working. The owner also asked for the missing
+data-maintenance pieces.
+
+Built (SPEC section 12 and the two sections after it):
+
+- `tasks from-trace TRACE --list` and `--cut N --id ID --checks FILE --reason TEXT`: builds a task
+  from an imported trace, cut at a user message. Refuses a cut on an assistant message.
+- `label-queue RUN --out FILE [--n N] [--seed S]`: a blind sheet of judge decisions, half failed and
+  half passed, in mixed order, with no verdict and no reason in the file. `label --from FILE --who NAME`
+  records the filled sheet.
+- Stale labels: each label stores a short hash of the check it graded. `agree` drops labels whose
+  check has since been reworded and reports them as `stale`.
+- Noise floor is now the 95% half-width of the paired difference between two baseline runs. Old
+  entries without `method` are ignored. Saving needs at least 2 shared tasks.
+- A `warning:` line when a task conversation holds scrub placeholders.
+- One progress line per finished trial on stderr for `run`, `run --resume` and `rejudge`.
+- MIT licence for this package.
+
+Roles: Sonnet wrote the tests (179 new, plus updates to five older files), Opus wrote the code
+(`src/` only), the verifier ran the gate and the real-data checks and changed neither.
+
+Verified by the verifier:
+
+- Gate: ruff, format and mypy clean; 679 of 679 tests pass on Python 3.11.7 and on Python 3.13.
+- Noise floor, old method against new, on saved runs:
+
+| Set | Old floor | New floor | Planted change | Verdict now |
+|---|---|---|---|---|
+| Cold trial, 12 tasks | 0.000 | 0.303 | -0.292 | inside (was outside) |
+| Recruiter chat agent | 0.008 | 0.015 | -0.078 | outside |
+| Guarded help agent, pinned small judge | 0.021 | 0.116 | -0.190 | outside |
+| Public benchmark, live | 0.000 | 0.000 | -0.402 | outside |
+
+- Blind sheet from a real run: 20 items, 10 passed and 10 failed behind it, 0 judge reasons in the
+  file; 10 filled grades recorded; after one check was reworded, `agree` showed `stale 2`.
+- Trace to task on real conversations (kept outside this repository): 15 tasks built with no model
+  call, each cut just before a reply that showed a known failure. Replayed twice at 2 trials per task:
+  9 of 23 graded trials passed with 7 errors, then 14 of 26 with 4 errors. Noise floor 0.228.
+
+Known gaps:
+
+- A check has no time limit. A slow regular expression hung `grade-traces` for over two minutes.
+- The public-benchmark floor is 0.000 because its two baselines agreed on every task; that is weak
+  evidence of a small floor.
+- Replayed real turns do not carry the command outputs the original agent had.
+- The 50 human labels are not collected yet, so the judge is still unmeasured against a person.

@@ -77,15 +77,44 @@ A task is a real conversation cut at a user message, plus checks on the agent's 
 }
 ```
 
-- **Prefer code checks.** `contains`, `not_contains`, `regex`, `tool_called`, `tool_not_called`,
-  `tool_order`, `max_turns`, `state` are free, exact and never drift. Use a `judge` check only for
-  what code cannot decide.
+Build tasks from real conversations, not from imagination:
+
+```sh
+triana-evals import --adapter chat-jsonl --in export.jsonl --out ./traces
+triana-evals tasks from-trace ./traces/<id>.json --list
+triana-evals tasks from-trace ./traces/<id>.json --cut <index> --id <task-id> \
+  --checks checks.json --reason "why this case matters" --set ./set
+```
+
+`--list` prints every message with its index. `--cut` is the index of the user message the agent
+must answer next. `checks.json` is a JSON list of checks.
+
+| Check kind | Fields beside `id`, `kind`, `scope` | Passes when |
+|---|---|---|
+| `contains`, `not_contains` | `value`, `case_sensitive` | the text has, or does not have, the value |
+| `regex` | `pattern` | the pattern is found in the text |
+| `tool_called` | `name`, optional `arguments`, optional `times` | the tool was called with those arguments |
+| `tool_not_called` | `name` | the tool was not called |
+| `tool_order` | `names` | the tools were called in that order |
+| `max_turns` | `value` | assistant messages are at most that many |
+| `state` | `expect` | every key equals the agent's `end_state` |
+| `judge` | `question` | the judge answers yes |
+
+`scope` is `reply` (default: the new reply only) or `conversation` (everything including the reply).
+
+- **Prefer code checks.** They are free, exact and never drift. Use a `judge` check only for what
+  code cannot decide.
+- **Write each check from the set of acceptable replies at that cut.** At many cut points an honest
+  reply is a clarifying question. A check that only passes the final answer will fail good replies.
+- **Watch for scrub placeholders.** `import` replaces emails and phone numbers with `[email]` and
+  `[phone]`. If the user's message was only an email, the agent can no longer identify the user and
+  the task fails for a reason that has nothing to do with the agent. The tool prints a `warning:`
+  when a task holds a placeholder. Pick another cut, or retire the task.
 - **Cut the conversation before the decision you want to test.** If the user has already confirmed
   the action, the task cannot see a change in how the agent asks for confirmation.
 - **One judge question tests one thing, with a yes or no answer.** No scores from 1 to 5.
-- Import real conversations with `import` first. It replaces emails and formatted phone numbers. It
-  does not catch names, addresses or unformatted phone numbers, so read a sample before you share
-  anything.
+- `import` does not catch names, addresses or unformatted phone numbers, so read a sample before
+  you share anything.
 - Decide the split before the first run: `tasks split --held-out 0.3 --seed 1 --reason "..."`. A
   split changes the set version, and runs of an older set version stop counting in `tasks health`.
 
@@ -145,8 +174,14 @@ things.
 
 **Measure the judge before you trust it:**
 
-- Ask the human for labels on at least 50 trials, about half passes and half fails, graded without
-  seeing the judge's verdict. Record them with `label`, then read `agree`.
+- Ask the human for labels on about 50 judge decisions, graded without seeing the judge's verdict:
+  `triana-evals label-queue <run> --out sheet.json --set ./set` writes a sheet with the question and
+  the text the judge saw, about half passes and half fails, in shuffled order, with the verdict left
+  out. The human fills each `grade` with `pass` or `fail`. Then
+  `triana-evals label --from sheet.json --who <their name> --set ./set` and read `agree`.
+- Do not fill the sheet yourself and do not tell the human what the judge said.
+- When a check is reworded, labels given for the old wording are dropped by `agree` and counted as
+  `stale`. Ask for new labels; do not edit old ones.
 - Look at the two error kinds, not only the agreement count. On a set where most trials pass, a
   judge that always says "pass" agrees most of the time and catches nothing.
 - Run the judge on the same trials more than once and count how many verdicts flip. A pinned judge
@@ -167,7 +202,15 @@ triana-evals triage change-1 <task_id> <trial> <bucket> --set ./set
 triana-evals tasks health --set ./set
 ```
 
-- Two baseline runs of the same agent come first. Their difference is the noise floor.
+- **Dry-run first.** Before the baselines, run the unchanged agent once with `--k 1`, read every
+  failure with `show`, and fix or retire tasks that fail for a reason outside the agent (a broken
+  cut, a placeholder, a check that rejects a good reply). Fixing a task after the baselines means
+  running the baselines again.
+- `run` without `--split` runs every active task, held-out ones too. While you iterate, pass
+  `--split tune`. Run the held-out tasks only for the final comparison.
+- `run` prints one line per finished trial on standard error. Trials run one at a time, so a set
+  with a model judge can take minutes.
+- Two baseline runs of the same agent come first. They give the noise floor.
 - Read every failed transcript before you call a result. File each failure under one bucket:
   `agent_gap` (the agent is wrong), `grader_disagreement` (the check is wrong), `harness` (the
   wrapper or setup broke), `bad_task` (the task is unfair or unclear), `chance` (it passes on other
@@ -179,8 +222,11 @@ triana-evals tasks health --set ./set
 - Give every rate with its numerator and denominator, and give the error count beside it.
 - Report the paired difference with its interval. If the interval includes zero, say the direction
   is not established, even when the verdict says `outside`.
-- A noise floor from one pair of runs is weak. When the pair agrees exactly it is 0 and every
-  difference looks real.
+- The noise floor is the 95% half-width of the difference between the two baseline runs: how far
+  the average can move when nothing changed. `inside` means the change is not larger than that.
+  With few tasks the floor is wide and most changes read `inside`; that is the honest answer, and
+  the fix is more tasks or more trials, not a different statistic.
+- A noise floor from one pair of runs is still weak evidence.
 - Check `tasks health`. If most tasks are `always_pass`, the set cannot see most changes. Say so.
 - If the error count is high, fix the wrapper or the limits and run again before you compare.
 - Say which judge graded the run and how well that judge agreed with human labels, or say "judge not
