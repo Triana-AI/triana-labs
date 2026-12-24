@@ -5,6 +5,7 @@ honest over time. Plain code: it makes no model calls of its own. Your agent and
 your judge are shell commands that read one JSON object on stdin and print one on stdout.
 
 `SPEC.md` is the contract. `BUILD_LOG.md` records what was built, verified and redone at each step.
+`AGENT.md` is the working guide for a coding agent that wires an agent into this tool.
 
 ## Commands
 
