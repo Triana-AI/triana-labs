@@ -20,7 +20,7 @@ RUN_KEYS = {
     "run_id", "agent_label", "status", "k", "set_version", "judge_identity", "rejudged_from",
     "started_at", "ended_at", "wall_seconds", "graded", "passed", "errors", "pass_rate",
     "interval", "pass_at_k", "pass_hat_k", "cost_usd_total", "time",
-    "checks", "error_reasons",
+    "checks", "error_reasons", "held_out_graded",
 }  # fmt: skip
 TIME_KEYS = {
     "agent_ms_total", "agent_ms_mean", "agent_ms_median", "agent_ms_max", "judge_ms_total",
@@ -28,6 +28,7 @@ TIME_KEYS = {
 }  # fmt: skip
 SET_KEYS = {
     "name", "set_version", "tasks", "noise_floor", "runs", "grid", "warnings", "pairs",
+    "agent", "baseline_run_id", "default_pair", "health_counts", "agreement",
 }  # fmt: skip
 
 

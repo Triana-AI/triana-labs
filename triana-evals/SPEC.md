@@ -859,8 +859,8 @@ Per set:
   baseline run when there is one and it is not `run_b`; otherwise the complete run just before
   `run_b`. Null when the set has fewer than two complete runs, and null when the baseline run is the
   latest complete run (nothing has been run since the baseline).
-- `health_counts`: `{"always_pass": n, "always_fail": n, "half_pass": n, "stale": n}`, counted over
-  every active task, held-out tasks included, from the same code as `tasks health`.
+- `health_counts`: `{"always_pass": n, "always_fail": n, "half_pass": n, "never_run": n}`, counted
+  over every active task, held-out tasks included, from the same code as `tasks health`.
 - `agreement`: null when the set has no labels for the latest complete run; otherwise
   `{"run_id", "labelled": n, "agree": n, "stale": n}` summed over checks, from the same code as
   `agree --run` (stale labels are not in `labelled` or `agree`).
@@ -912,3 +912,19 @@ names and JSON keys do not change.
 
 The visible page text never uses the words "set version", "check" or "split" for these things. The
 data object keeps its keys.
+
+### 15.6 Clarifications for step 11
+
+- `health_counts` has exactly the four `tasks health` flags as keys. (The first draft said `stale`;
+  that flag does not exist.)
+- `baseline --clear` deletes `baseline.json`.
+- `id="details"` is a `<details>` element without the `open` attribute. The page order is pickers,
+  `verdict`, `changes`, `trust`, `details`; `summary` and the tabs are inside `details`. Each new id
+  appears once.
+- `a/b/c=DIR`: agent `a`, display name `b/c`. `=DIR`, `/N=DIR`, `a/=DIR` (after stripping): exit 2,
+  and `--out` is not written.
+- A mark that names a deleted run or a run that is not complete gives `baseline_run_id` null and the
+  fallback `default_pair`.
+- `held_out_graded` is counted for every run, complete or not.
+- The words "suite", "eval run" and "grader" appear in the static page text, not only in text drawn
+  by script.

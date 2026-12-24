@@ -39,7 +39,7 @@ from step10_support import (
     health_json,
 )
 
-TABS = ("overview", "runs", "compare", "tasks", "time")
+TABS = ("runs", "compare", "tasks", "time")  # step 11 (SPEC 15.4) removed the Overview tab
 
 
 class Built:
