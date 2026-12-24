@@ -7,6 +7,7 @@ name = "triana-evals"
 version = "0.1.0"
 description = "Run, save and compare evals for conversational agents, and keep the task set healthy"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = ["pydantic>=2,<3"]
 
 [project.scripts]
