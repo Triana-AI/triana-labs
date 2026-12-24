@@ -1045,3 +1045,112 @@ machine, chosen with a fallback stack.
 - A suite name used both in the file and by `--set`: exit 2.
 - An empty `categories` list gives `covered` 0 and `total` 0.
 - `PUT`, `DELETE` and `PATCH` also give 405.
+
+## 17. Trial drill-down and the judge record (step 13)
+
+Why: the owner asked to open one eval run and see its details: the task data, the transcript of a
+trial, and what each grader or model judge decided and why. Until now the app showed counts only.
+Sections 13 to 16 stay in force unless this section says otherwise.
+
+### 17.1 Privacy rule, amended
+
+- `/api/data` and the `dashboard` snapshot are unchanged: no conversation text, no grader reasons,
+  no socket commands, no held-out task ids.
+- Conversation text and reasons are served only by the two new `app` routes below, on request, for
+  one eval run or one trial at a time. The snapshot never holds them.
+- Held-out tasks stay locked on both routes: counts only, no ids, no text.
+- Every `app` route answers 403 `{"error": "bad host"}` unless the request's `Host` header is
+  `127.0.0.1:PORT` or `localhost:PORT` for the port being served. This check comes first.
+- Socket commands are never served. A judge is described by its identity and stored lock only.
+
+### 17.2 The judge record
+
+The judge socket response gains one optional field, `raw` (string): the model's reply as the socket
+received it. A `raw` that is present and not a string is `socket_bad_shape`.
+
+A run directory gains `judge.jsonl`, one line per judge call that returned a response, in the order
+graded:
+
+`{"schema", "run_id", "task_id", "trial", "check_id", "question", "scope", "grade", "reason",
+  "raw"}`
+
+`raw` is null when the socket gave none. A judge call that failed writes no line. `run` and
+`rejudge` both write the file; it is absent when no judge call returned a response. Trial rows,
+error rows and transcripts are unchanged.
+
+### 17.3 `GET /api/run?suite=NAME&run=RUN_ID`
+
+`suite` is the suite name as shown in `/api/data`. Reply 200:
+
+`{"suite", "run_id", "status", "agent_label", "note", "k", "set_version", "git_commit",
+  "started_at", "ended_at", "rejudged_from",
+  "judge": null | {"identity", "lock": null | {...the stored lock...}},
+  "tasks": [{"task_id", "split", "tags", "trials": [
+      {"trial", "grade", "failed_checks": [ID, ...], "cost_usd", "latency_ms", "turns",
+       "error_reason"}]}],
+  "held_out": {"tasks": n, "trials": n, "passed": n, "failed": n, "no_verdict": n}}`
+
+- `tasks` lists the run's tasks that are not held-out, in the run's task order. `trials` holds one
+  entry per planned trial `0..k-1`.
+- `grade` is `"pass"`, `"fail"` or `"no_verdict"`. A trial with an error row, or with neither a
+  trial row nor an error row, is `"no_verdict"`; then `failed_checks` is `[]`, the three numbers are
+  null and `error_reason` is the error row's reason (null when there is no row).
+- For a graded trial `failed_checks` lists the ids of checks whose result is `fail`, in order, and
+  `error_reason` is null.
+- A task of the run that is no longer in the suite is listed with `split` null and `tags` `[]`.
+- `held_out` counts the run's held-out tasks and their planned trials.
+- A run of any status may be asked for.
+
+### 17.4 `GET /api/trial?suite=NAME&run=RUN_ID&task=TASK_ID&trial=N`
+
+Reply 200:
+
+`{"suite", "run_id", "task_id", "trial", "grade", "cost_usd", "latency_ms", "turns",
+  "task": null | {...the task file as stored...},
+  "transcript": null | {...the transcript file as stored...},
+  "checks": [{"id", "kind", "result", "reason",
+              "judge": null | {"question", "scope", "raw"}}],
+  "error": null | {"reason", "detail"}}`
+
+- `grade` and the three numbers follow 17.3.
+- `task` is null when the task is no longer in the suite. `transcript` is null when no file was
+  saved for the trial.
+- `checks` comes from the trial row, in order; `[]` for a trial with no verdict. `kind` is the
+  check's type in the task (`contains`, `judge`, ...), null when the task or the check is gone.
+  `judge` is the matching `judge.jsonl` line for that check, null for a check that is not a judge
+  check or for a run that has no line for it.
+- `error` is the error row for the trial, else null.
+
+### 17.5 Errors on both routes
+
+- A missing or repeated parameter, or `trial` that is not a whole number `>= 0`: 400.
+- Unknown suite, unknown run, a task that is not in the run, or `trial >= k`: 404.
+- A held-out task on `/api/trial`: 403 `{"error": "held-out task"}`.
+- `run` and `task` are matched against the names found on disk. They are never joined into a path
+  as given, so `..`, `/` and absolute paths only ever give 404.
+- Both replies carry `Cache-Control: no-store`. Other methods: 405 as before.
+
+### 17.6 Page
+
+In the Runs view:
+
+- Choosing a row of the eval run table shows `id="run-detail"` for that eval run: its settings
+  (agent label, note, trials per task, suite version, start and end, judge identity and the lock's
+  model when pinned, "judge changed" when re-judged) and a task table `id="run-tasks"`: one row per
+  task with verdict, trials passed of k, the graders that failed, time and cost. Numbers lead.
+  A filter `id="run-tasks-filter"` offers all, failed, no verdict, and one entry per grader that
+  failed at least once. Held-out tasks show as one summary line with counts.
+- Choosing a task row shows `id="trial-detail"` with three parts: `id="trial-task"` (the task: its
+  context, opening messages, tags and graders), `id="trial-transcript"` (the conversation turn by
+  turn, tool calls and end state when present), `id="trial-graders"` (one row per grader: kind,
+  pass or fail, reason; for a model judge also the question and, when stored, the raw reply). A
+  trial with no verdict shows its error reason and detail instead of grader rows. With k > 1 a
+  trial picker `id="trial-picker"` switches trials.
+- When the pair picker's other eval run holds the same task, `id="trial-other"` shows that run's
+  verdict and failed graders for it, with a control that opens that trial.
+- The address hash also holds `run`, `task` and `trial`, so a trial can be reopened.
+- All fetched text is put on the page as text, never as markup.
+- In a snapshot (embedded data) the drill-down is replaced by `id="drill-unavailable"`, which says
+  that trials are shown by `triana-evals app`. The snapshot file does not name `api/run` data.
+
+Out of scope: labelling, re-running or re-judging from the app, search across transcripts.
