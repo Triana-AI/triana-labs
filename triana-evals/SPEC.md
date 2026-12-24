@@ -36,7 +36,7 @@ set healthy, and grades live traces with the same checks.
   tasks/<id>.json         one task
   CHANGELOG.jsonl         one line per add, edit, retire, graduate or split
   labels.jsonl            human grades
-  noise_floor.json        one entry per set version
+  noise_floor.json        one entry per set version and judge
   runs/<run-id>/
     manifest.json
     trials.jsonl          one row per graded trial
@@ -502,3 +502,21 @@ calls an agent socket.
 - The text output of `metrics` for a re-judged run contains `rejudged from <RUN_ID>`.
 - A re-judged run is an ordinary run for `metrics`, `diff`, `show`, `triage`, `label`, `agree` and
   `tasks health`.
+
+### Correction after step 7 verification: one noise floor per judge
+
+Found by the verifier on real runs: the noise floor was stored per set version only, so saving a
+floor from runs graded by one judge replaced the floor of another judge, and a later comparison was
+read against the wrong floor. This overrides the earlier noise-floor text where they differ.
+
+- The key of an entry in `noise_floor.json` `entries` is `<set_version>` when the two runs have no
+  judge, and `<set_version>:<judge identity>` when they have one. The entry itself is unchanged:
+  `{value, run_a, run_b, time}`.
+- `diff A B --save-noise-floor` writes under that key and replaces only an entry with the same key.
+  `replaced` in its output is about that key only.
+- `diff A B` reads the entry whose key matches B's set version and the judge identity the two runs
+  share. With no matching entry, `noise_floor.value` is null and the verdict is `unknown`.
+- When the two runs' judge identities differ (possible only with `--allow-judge-mismatch`),
+  `noise_floor.value` is null and the verdict is `unknown`.
+- An entry stored earlier under a bare set version therefore applies only to runs with no judge.
+  Runs with a judge read `unknown` until a floor is saved for that judge.
