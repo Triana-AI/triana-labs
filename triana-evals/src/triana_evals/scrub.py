@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any, Final
 
 from triana_evals.formats import Message, ToolCall, Trace
@@ -92,3 +92,12 @@ def scrub_trace(trace: Trace, fields: Collection[str]) -> Trace:
             "scrubbed": True,
         }
     )
+
+
+def placeholder_counts(messages: Sequence[Message]) -> dict[str, int]:
+    """How often each scrub placeholder appears in the message texts, for those that appear."""
+    counts = {
+        mark: sum(message.text.count(mark) for message in messages)
+        for mark in (EMAIL_MARK, PHONE_MARK, FIELD_MARK)
+    }
+    return {mark: count for mark, count in counts.items() if count}

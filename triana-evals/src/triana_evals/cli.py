@@ -12,20 +12,21 @@ from typing import Any, Final, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
-from triana_evals import metrics, runner, scrub, store
+from triana_evals import labelling, metrics, runner, scrub, store
 from triana_evals.adapters import chat_jsonl, tau2
 from triana_evals.checks import Evidence, evaluate
 from triana_evals.formats import (
+    NOISE_FLOOR_METHOD,
     SCHEMA,
     ChangelogLine,
     Check,
     Grade,
     GradedFile,
     InputError,
-    Label,
     NoiseFloorEntry,
     Split,
     StoredLock,
+    Task,
     Trace,
     describe_validation_error,
     file_json,
@@ -155,6 +156,22 @@ def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     graduate.add_argument("--reason", required=True)
     graduate.set_defaults(handler=run_tasks_graduate)
 
+    from_trace = actions.add_parser(
+        "from-trace", parents=[json_option()], help="list a trace, or add a replay task from it"
+    )
+    from_trace.add_argument("trace_file", type=Path)
+    from_trace.add_argument("--set", type=Path, help="eval set directory (to add a task)")
+    from_trace.add_argument("--list", action="store_true", help="print the trace's messages")
+    from_trace.add_argument("--cut", type=int, help="index of the last message, a user message")
+    from_trace.add_argument("--id", dest="task_id", help="id of the new task")
+    from_trace.add_argument("--checks", type=Path, help="JSON file: a list of checks")
+    from_trace.add_argument("--reason")
+    from_trace.add_argument("--tags", default="", help="comma-separated tags")
+    from_trace.add_argument("--split", default="tune", help="tune, held_out or regression")
+    from_trace.add_argument("--context", type=Path, help="JSON file: the task's context object")
+    from_trace.add_argument("--allow-unscrubbed", action="store_true")
+    from_trace.set_defaults(handler=run_tasks_from_trace)
+
 
 def change_output(line: ChangelogLine, verb: str) -> Output:
     text = (
@@ -163,14 +180,80 @@ def change_output(line: ChangelogLine, verb: str) -> Output:
     return Output(data={"change": line.model_dump(mode="json")}, text=text)
 
 
+def warn_placeholders(task: Task) -> None:
+    """One `warning:` line on standard error when the conversation holds scrub placeholders."""
+    counts = scrub.placeholder_counts(task.conversation or [])
+    if counts:
+        found = ", ".join(f"{mark} {count}" for mark, count in counts.items())
+        print(
+            f"warning: task {task.id} conversation holds scrub placeholders: {found}; "
+            "the agent cannot see the original values",
+            file=sys.stderr,
+        )
+
+
 def run_tasks_add(args: argparse.Namespace) -> Output:
-    line = store.add_task(args.set, store.read_task_file(args.file), args.reason)
+    task = store.read_task_file(args.file)
+    line = store.add_task(args.set, task, args.reason)
+    warn_placeholders(task)
     return change_output(line, "added")
 
 
 def run_tasks_edit(args: argparse.Namespace) -> Output:
-    line = store.edit_task(args.set, store.read_task_file(args.file), args.reason)
+    task = store.read_task_file(args.file)
+    line = store.edit_task(args.set, task, args.reason)
+    warn_placeholders(task)
     return change_output(line, "edited")
+
+
+def run_tasks_from_trace(args: argparse.Namespace) -> Output:
+    building = {"--cut": args.cut, "--id": args.task_id, "--checks": args.checks}
+    if args.list:
+        given = [flag for flag, value in building.items() if value is not None]
+        if given:
+            raise InputError(f"--list cannot be combined with {', '.join(given)}")
+        return trace_listing(store.read_trace_file(args.trace_file))
+    building["--reason"] = args.reason
+    building["--set"] = args.set
+    missing = [flag for flag, value in building.items() if value is None]
+    if missing:
+        raise InputError(f"tasks from-trace needs --list, or else {', '.join(missing)}")
+    task = store.task_from_trace(
+        store.read_trace_file(args.trace_file),
+        cut=args.cut,
+        task_id=args.task_id,
+        checks=read_json(args.checks),
+        context=None if args.context is None else read_json_object(args.context),
+        tags=[tag.strip() for tag in args.tags.split(",") if tag.strip()],
+        split=args.split,
+        allow_unscrubbed=args.allow_unscrubbed,
+    )
+    line = store.add_task(args.set, task, args.reason)
+    warn_placeholders(task)
+    return change_output(line, "added")
+
+
+PREVIEW_CHARS: Final = 80
+
+
+def trace_listing(trace: Trace) -> Output:
+    messages = [
+        {
+            "index": index,
+            "role": message.role,
+            "tool_calls": [call.name for call in message.tool_calls],
+            "preview": message.text[:PREVIEW_CHARS],
+        }
+        for index, message in enumerate(trace.messages)
+    ]
+    lines = [
+        f"{index}  {message.role}  tool calls: "
+        f"{', '.join(call.name for call in message.tool_calls) or '-'}  "
+        f"{message.text[:PREVIEW_CHARS].replace(chr(10), ' ')}"
+        for index, message in enumerate(trace.messages)
+    ]
+    data = {"trace_id": trace.id, "scrubbed": trace.scrubbed, "messages": messages}
+    return Output(data=data, text="\n".join(lines))
 
 
 def run_tasks_retire(args: argparse.Namespace) -> Output:
@@ -337,7 +420,7 @@ def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentP
     diff.add_argument(
         "--save-noise-floor",
         action="store_true",
-        help="store the absolute mean paired difference as the set version's noise floor",
+        help="store the 95%% half-width of the paired difference as the noise floor",
     )
     diff.add_argument(
         "--allow-judge-mismatch",
@@ -363,15 +446,13 @@ def run_diff(args: argparse.Namespace) -> Output:
     b = runner.load_run(args.set, args.run_b)
     check_same_judge(a, b, allow_mismatch=args.allow_judge_mismatch, saving=args.save_noise_floor)
     stored = (
-        store.load_noise_floor(args.set).entries.get(metrics.noise_floor_key(b.manifest))
+        store.noise_floor_value(args.set, metrics.noise_floor_key(b.manifest))
         if metrics.judge_identity(a.manifest) == metrics.judge_identity(b.manifest)
         else None
     )
-    report = metrics.diff_report(
-        a, b, task_splits(args.set), None if stored is None else stored.value
-    )
+    report = metrics.diff_report(a, b, task_splits(args.set), stored)
     if args.save_noise_floor:
-        report["noise_floor_saved"] = save_noise_floor(args.set, a, b, report["paired"]["mean"])
+        report["noise_floor_saved"] = save_noise_floor(args.set, a, b, report["paired"])
     return Output(data=report, text=render_diff(report))
 
 
@@ -395,9 +476,7 @@ def check_same_judge(a: RunData, b: RunData, *, allow_mismatch: bool, saving: bo
         )
 
 
-def save_noise_floor(
-    set_dir: Path, a: RunData, b: RunData, paired_mean: float | None
-) -> dict[str, Any]:
+def save_noise_floor(set_dir: Path, a: RunData, b: RunData, pair: dict[str, Any]) -> dict[str, Any]:
     """Validate that the two runs measure noise only, then store the floor."""
     if a.manifest.set_version != b.manifest.set_version:
         raise InputError("--save-noise-floor needs both runs on the same set version")
@@ -408,11 +487,18 @@ def save_noise_floor(
             raise InputError(
                 f"--save-noise-floor needs complete runs; {run.manifest.run_id!r} is not"
             )
-    if paired_mean is None:
-        raise InputError("--save-noise-floor needs at least one shared task")
-    value = metrics.noise_floor_value(paired_mean)
+    value = metrics.noise_floor_value(pair)
+    if value is None:
+        raise InputError(
+            f"--save-noise-floor needs at least 2 shared tasks for an interval; "
+            f"the runs share {pair['m']}"
+        )
     entry = NoiseFloorEntry(
-        value=value, run_a=a.manifest.run_id, run_b=b.manifest.run_id, time=store.utc_now()
+        value=value,
+        method=NOISE_FLOOR_METHOD,
+        run_a=a.manifest.run_id,
+        run_b=b.manifest.run_id,
+        time=store.utc_now(),
     )
     replaced = store.save_noise_floor(set_dir, metrics.noise_floor_key(a.manifest), entry)
     return {"value": value, "replaced": replaced}
@@ -554,11 +640,23 @@ GRADES: Final[tuple[Grade, ...]] = get_args(Grade)
 def add_review_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     options = [set_options()]
     label = commands.add_parser("label", parents=options, help="append a human grade")
-    label.add_argument("target", help="<run_id>/<task_id>/<trial> or trace:<trace_id>")
-    label.add_argument("check_id")
-    label.add_argument("grade", help="pass or fail")
+    label.add_argument("target", nargs="?", help="<run_id>/<task_id>/<trial> or trace:<trace_id>")
+    label.add_argument("check_id", nargs="?")
+    label.add_argument("grade", nargs="?", help="pass or fail")
+    label.add_argument(
+        "--from", dest="from_file", type=Path, metavar="FILE", help="a filled label-queue sheet"
+    )
     label.add_argument("--who", required=True)
     label.set_defaults(handler=run_label)
+
+    label_queue = commands.add_parser(
+        "label-queue", parents=options, help="write a blind sheet of judge results to grade"
+    )
+    label_queue.add_argument("run_id")
+    label_queue.add_argument("--out", type=Path, required=True, help="the sheet file to write")
+    label_queue.add_argument("--n", type=int, default=50, help="most items on the sheet")
+    label_queue.add_argument("--seed", type=int, default=0)
+    label_queue.set_defaults(handler=run_label_queue)
 
     agree = commands.add_parser("agree", parents=options, help="checks against human labels")
     agree.add_argument("--run", metavar="RUN_ID")
@@ -588,44 +686,44 @@ def parse_grade(text: str) -> Grade:
 
 def run_label(args: argparse.Namespace) -> Output:
     """Checks the target's shape only, not that the run, task, trial or trace exists."""
+    positionals = (args.target, args.check_id, args.grade)
+    if args.from_file is not None:
+        if any(value is not None for value in positionals):
+            raise InputError("label --from FILE takes no TARGET CHECK_ID GRADE")
+        labels, skipped = labelling.sheet_labels(args.set, args.from_file, args.who)
+        store.append_labels(args.set, labels)
+        text = f"wrote {len(labels)} label(s); skipped {skipped} item(s) with no grade"
+        return Output(data={"written": len(labels), "skipped": skipped}, text=text)
+    if any(value is None for value in positionals):
+        raise InputError("label needs TARGET CHECK_ID GRADE, or --from FILE")
     grade = parse_grade(args.grade)
-    for name, value in (("check id", args.check_id), ("--who", args.who)):
-        if not value.strip():
-            raise InputError(f"{name} must not be empty")
-    try:
-        label = Label(
-            schema=SCHEMA,
-            target=args.target,
-            check_id=args.check_id,
-            grade=grade,
-            who=args.who,
-            time=store.utc_now(),
-        )
-    except ValidationError as exc:
-        raise InputError(
-            f"target must be <run_id>/<task_id>/<trial> or trace:<trace_id>, got "
-            f"{args.target!r}: {describe_validation_error(exc)}"
-        ) from exc
-    store.append_label(args.set, label)
+    label = store.new_label(store.load_tasks(args.set), args.target, args.check_id, grade, args.who)
+    store.append_labels(args.set, [label])
     text = f"labelled {label.target} check {label.check_id}: {label.grade} (by {label.who})"
     return Output(data={"label": to_data(label)}, text=text)
 
 
-def canonical_target(target: str) -> str:
-    """A trial target with its trial number written plainly, so `r/t/01` names trial 1."""
-    if target.startswith("trace:"):
-        return target
-    run_id, task_id, trial = target.split("/")
-    return f"{run_id}/{task_id}/{int(trial)}"
+def run_label_queue(args: argparse.Namespace) -> Output:
+    """Says how many items were written and nothing about their verdicts."""
+    sheet = labelling.write_sheet(args.set, args.run_id, args.out, args.n, args.seed)
+    count = len(sheet.items)
+    text = f"wrote {count} item(s) of run {args.run_id} to {args.out}; fill in each grade"
+    return Output(data={"run_id": args.run_id, "out": str(args.out), "items": count}, text=text)
 
 
 def run_agree(args: argparse.Namespace) -> Output:
     if args.run is None and args.graded is None:
         raise InputError("agree needs --run RUN_ID or --graded FILE")
     results: dict[tuple[str, str], str] = {}
-    check_ids: set[str] = set()
+    tasks = store.load_tasks(args.set)
     labels = [
-        (canonical_target(label.target), label.check_id, label.grade)
+        (
+            store.canonical_target(label.target),
+            label.check_id,
+            label.grade,
+            label.check_sha is not None
+            and label.check_sha != store.label_check_sha(tasks, label.target, label.check_id),
+        )
         for label in store.load_labels(args.set)
     ]
     if args.run is not None:
@@ -634,17 +732,15 @@ def run_agree(args: argparse.Namespace) -> Output:
             target = f"{row.run_id}/{row.task_id}/{row.trial}"
             for result in row.checks:
                 results[(target, result.id)] = result.result
-                check_ids.add(result.id)
     if args.graded is not None:
         graded = parse_model(GradedFile, read_json_object(args.graded), str(args.graded))
         for check in graded.checks:
-            check_ids.add(check.id)
             failed = set(check.failed_traces)
-            for target, check_id, _ in labels:
+            for target, check_id, _, _ in labels:
                 if check_id == check.id and target.startswith("trace:"):
                     passed = target.removeprefix("trace:") not in failed
                     results[(target, check_id)] = "pass" if passed else "fail"
-    report = metrics.agreement(labels, results, check_ids)
+    report = metrics.agreement(labels, results)
     return Output(data=report, text=render_agree(report))
 
 
@@ -827,7 +923,10 @@ def render_diff(report: dict[str, Any]) -> str:
     saved = report.get("noise_floor_saved")
     if saved is not None:
         note = "replaced the older value" if saved["replaced"] else "no older value"
-        lines.append(f"noise floor saved: {number(saved['value'])} ({note})")
+        lines.append(
+            f"noise floor saved: {number(saved['value'])}, the 95% half-width of the paired "
+            f"difference ({note})"
+        )
     return "\n".join(lines)
 
 
@@ -866,13 +965,18 @@ def render_paired(pair: dict[str, Any]) -> list[str]:
 
 
 def render_agree(report: dict[str, Any]) -> str:
-    lines = [f"agreement over {report['labels']} labelled target(s); the latest label wins"]
+    header = (
+        f"agreement over {report['labels']} labelled target(s); the latest label wins, and labels "
+        "given for an older wording of the check are stale and left out"
+    )
+    lines = [header]
     if not report["checks"]:
-        lines.append("no check results to compare")
+        lines.append("no labelled check results to compare")
     lines += [
         f"check {row['id']}: {row['labelled']} labelled, {row['agree']} agree, "
         f"{row['check_fail_human_pass']} check failed but human passed, "
         f"{row['check_pass_human_fail']} check passed but human failed"
+        + (f", stale {row['stale']}" if row["stale"] else "")
         for row in report["checks"]
     ]
     return "\n".join(lines)

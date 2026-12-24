@@ -14,10 +14,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import ValidationError
+
 from triana_evals.formats import (
     SCHEMA,
     ChangelogAction,
     ChangelogLine,
+    Check,
+    Grade,
     InputError,
     Label,
     NoiseFloorEntry,
@@ -26,6 +30,7 @@ from triana_evals.formats import (
     Task,
     Trace,
     compact_json,
+    describe_validation_error,
     file_json,
     parse_model,
     read_json_object,
@@ -233,12 +238,69 @@ def load_traces(traces_dir: Path) -> list[Trace]:
     return sorted(traces, key=lambda trace: trace.id)
 
 
+def read_trace_file(path: Path) -> Trace:
+    return parse_model(Trace, read_json_object(path), str(path))
+
+
+def task_from_trace(
+    trace: Trace,
+    *,
+    cut: int,
+    task_id: str,
+    checks: Any,
+    context: dict[str, Any] | None,
+    tags: list[str],
+    split: str,
+    allow_unscrubbed: bool,
+) -> Task:
+    """A replay task whose conversation is the trace's messages 0 to `cut` (SPEC section 12).
+    `checks` (the parsed checks file) and `split` are checked by the task validation of
+    `tasks add`, like every other field."""
+    if not trace.scrubbed and not allow_unscrubbed:
+        raise InputError(
+            f"trace {trace.id!r} is not scrubbed; import it with scrubbing or pass "
+            "--allow-unscrubbed"
+        )
+    if not 0 <= cut < len(trace.messages):
+        raise InputError(
+            f"--cut {cut} is out of range: trace {trace.id!r} has messages 0 to "
+            f"{len(trace.messages) - 1}"
+        )
+    if trace.messages[cut].role != "user":
+        raise InputError(
+            f"--cut {cut} names a {trace.messages[cut].role} message; the cut must be a user "
+            "message (see --list)"
+        )
+    if not isinstance(checks, list):
+        raise InputError("--checks: expected a JSON list of checks")
+    data = {
+        "schema": SCHEMA,
+        "id": task_id,
+        "kind": "replay",
+        "conversation": [to_data(message) for message in trace.messages[: cut + 1]],
+        "context": context,
+        "checks": checks,
+        "tags": tags,
+        "split": split,
+        "source_trace": trace.id,
+        "status": "active",
+    }
+    return parse_model(Task, data, f"task {task_id!r} from trace {trace.id!r}")
+
+
 def load_noise_floor(set_dir: Path) -> NoiseFloorFile:
     """The stored noise floors; a missing file holds none."""
     path = set_dir / NOISE_FLOOR
     if not path.exists():
         return NoiseFloorFile(schema=SCHEMA, entries={})
     return parse_model(NoiseFloorFile, read_json_object(path), str(path))
+
+
+def noise_floor_value(set_dir: Path, key: str) -> float | None:
+    """The stored floor under `key`. An entry without `method` was computed the old way (the
+    absolute mean) and is ignored."""
+    entry = load_noise_floor(set_dir).entries.get(key)
+    return None if entry is None or entry.method is None else entry.value
 
 
 def save_noise_floor(set_dir: Path, key: str, entry: NoiseFloorEntry) -> bool:
@@ -253,11 +315,56 @@ def save_noise_floor(set_dir: Path, key: str, entry: NoiseFloorEntry) -> bool:
     return replaced
 
 
-def append_label(set_dir: Path, label: Label) -> None:
-    """Append one line to `labels.jsonl` (append-only), creating the set directory if needed."""
+def check_sha(check: Check) -> str:
+    """The fingerprint of a check: SHA-256 prefix of its canonical JSON as stored in a task file."""
+    return hashlib.sha256(compact_json(to_data(check)).encode("utf-8")).hexdigest()[:12]
+
+
+def label_check_sha(tasks: list[Task], target: str, check_id: str) -> str | None:
+    """The current fingerprint of the check a label is about (SPEC section 12): None for a trace
+    target, or when no task file holds that task id with that check id."""
+    if target.startswith("trace:"):
+        return None
+    task_id = target.split("/")[1]
+    for task in tasks:
+        if task.id == task_id:
+            for check in task.checks:
+                if check.id == check_id:
+                    return check_sha(check)
+    return None
+
+
+def canonical_target(target: str) -> str:
+    """A trial target with its trial number written plainly, so `r/t/01` names trial 1."""
+    if target.startswith("trace:"):
+        return target
+    run_id, task_id, trial = target.split("/")
+    return f"{run_id}/{task_id}/{int(trial)}"
+
+
+def new_label(tasks: list[Task], target: str, check_id: str, grade: Grade, who: str) -> Label:
+    """A label checked for shape only (not that the run, trial or trace exists), carrying the
+    current fingerprint of its check."""
+    for name, value in (("check id", check_id), ("--who", who)):
+        if not value.strip():
+            raise InputError(f"{name} must not be empty")
+    try:
+        label = Label(
+            schema=SCHEMA, target=target, check_id=check_id, grade=grade, who=who, time=utc_now()
+        )
+    except ValidationError as exc:
+        raise InputError(
+            f"target must be <run_id>/<task_id>/<trial> or trace:<trace_id>, got "
+            f"{target!r}: {describe_validation_error(exc)}"
+        ) from exc
+    return label.model_copy(update={"check_sha": label_check_sha(tasks, target, check_id)})
+
+
+def append_labels(set_dir: Path, labels: list[Label]) -> None:
+    """Append lines to `labels.jsonl` (append-only), creating the set directory if needed."""
     set_dir.mkdir(parents=True, exist_ok=True)
     with (set_dir / LABELS).open("a", encoding="utf-8") as handle:
-        handle.write(compact_json(to_data(label)) + "\n")
+        handle.writelines(compact_json(to_data(label)) + "\n" for label in labels)
 
 
 def load_labels(set_dir: Path) -> list[Label]:

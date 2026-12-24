@@ -222,9 +222,14 @@ def flips(shared: list[str], a: Mapping[str, float], b: Mapping[str, float]) -> 
     }
 
 
-def noise_floor_value(paired_mean: float) -> float:
-    """The value stored by `--save-noise-floor`: the absolute mean paired difference."""
-    return abs(paired_mean)
+def noise_floor_value(pair: Mapping[str, Any]) -> float | None:
+    """The value stored by `--save-noise-floor` (SPEC section 12): the half-width
+    `t * sd / sqrt(m)` of the paired difference's 95% interval. None when there is no interval
+    (fewer than 2 shared tasks)."""
+    if pair["low"] is None or pair["high"] is None:
+        return None
+    width: float = (pair["high"] - pair["low"]) / 2
+    return width
 
 
 def noise_verdict(paired_mean: float | None, floor: float | None) -> str:
@@ -374,23 +379,27 @@ def task_health(tasks: Mapping[str, Split], runs: list[RunData]) -> list[dict[st
 
 
 def agreement(
-    labels: Iterable[tuple[str, str, str]],
+    labels: Iterable[tuple[str, str, str, bool]],
     results: Mapping[tuple[str, str], str],
-    check_ids: Iterable[str],
 ) -> dict[str, Any]:
-    """`agree --json` (SPEC sections 6 and 10).
+    """`agree --json` (SPEC sections 6, 10 and 12).
 
-    `labels` are (target, check id, human grade) in file order; the latest one per target and
-    check wins. `results` maps (target, check id) to the check's own `pass` or `fail`; a label with
-    no result there is not counted. Every id in `check_ids` is listed, labelled or not.
+    `labels` are (target, check id, human grade, stale) in file order; the latest one per target
+    and check wins, and only then are stale ones dropped and counted under `stale`. `results` maps
+    (target, check id) to the check's own `pass` or `fail`; a label with no result there is not
+    counted at all. A check is listed when it has at least one such label, stale or not.
     """
-    latest: dict[tuple[str, str], str] = {}
-    for target, check_id, grade in labels:
-        latest[(target, check_id)] = grade
-    counted = {key: grade for key, grade in latest.items() if key in results}
-    kinds = ("labelled", "agree", "check_fail_human_pass", "check_pass_human_fail")
-    ids = {*check_ids, *(check_id for _, check_id in counted)}
+    latest: dict[tuple[str, str], tuple[str, bool]] = {}
+    for target, check_id, grade, stale in labels:
+        latest[(target, check_id)] = (grade, stale)
+    relevant = {key: value for key, value in latest.items() if key in results}
+    counted = {key: grade for key, (grade, stale) in relevant.items() if not stale}
+    kinds = ("labelled", "agree", "check_fail_human_pass", "check_pass_human_fail", "stale")
+    ids = {check_id for _, check_id in relevant}
     counts = {check_id: dict.fromkeys(kinds, 0) for check_id in ids}
+    for (_, check_id), (_, stale) in relevant.items():
+        if stale:
+            counts[check_id]["stale"] += 1
     for key, human in counted.items():
         tally = counts[key[1]]
         check = results[key]

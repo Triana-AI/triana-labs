@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -184,6 +185,7 @@ def _finish(
                 continue
             row = run_trial(directory, manifest.run_id, task, trial, sockets)
             _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
+            _progress(row)
     _write_manifest(
         directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
     )
@@ -318,6 +320,7 @@ def rejudge_run(
                     cost_usd=None if old is None else old.cost_usd,
                     latency_ms=None if old is None else old.latency_ms,
                 )
+                _progress(row)
             elif key in last_errors:
                 row = last_errors[key].model_copy(update={"run_id": new_id})
             else:
@@ -329,6 +332,12 @@ def rejudge_run(
         directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
     )
     return summarize(new_id, directory)
+
+
+def _progress(row: TrialRow | ErrorRow) -> None:
+    """One line on standard error per finished trial (SPEC section 12); stdout stays the result."""
+    outcome = row.grade if isinstance(row, TrialRow) else "error"
+    print(f"{row.task_id} trial {row.trial}: {outcome}", file=sys.stderr, flush=True)
 
 
 def _error_row(run_id: str, task_id: str, trial: int, reason: str, detail: str) -> ErrorRow:

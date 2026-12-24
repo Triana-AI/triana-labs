@@ -289,8 +289,15 @@ class ChangelogLine(Model):
     set_version_after: str
 
 
-class NoiseFloorEntry(Model):
+NOISE_FLOOR_METHOD: Final = "t_half_width"
+
+
+class NoiseFloorEntry(OmitNoneModel):
+    """One stored noise floor. `method` is absent on entries saved before SPEC section 12; those
+    held the absolute mean, not the half-width, and are ignored when reading."""
+
     value: float = Field(ge=0)
+    method: Literal["t_half_width"] | None = None
     run_a: str
     run_b: str
     time: str
@@ -311,6 +318,26 @@ class Label(Model):
     grade: Grade
     who: str
     time: str
+    check_sha: str | None = None
+    """Fingerprint of the check when the label was written (SPEC section 12); null when unknown."""
+
+
+class SheetItem(Model):
+    target: str
+    check_id: str
+    question: str
+    scope: Scope
+    text: str
+    grade: Grade | None
+
+
+class LabelSheet(Model):
+    """A blind labelling sheet written by `label-queue` and read back by `label --from`."""
+
+    schema_: Schema = Field(alias="schema")
+    run_id: str
+    seed: int
+    items: list[SheetItem]
 
 
 class GradedCheck(Model):
