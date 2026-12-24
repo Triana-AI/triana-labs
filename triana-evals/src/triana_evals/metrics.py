@@ -7,6 +7,7 @@ denominator of a pass rate.
 from __future__ import annotations
 
 import math
+import statistics
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, get_args
@@ -131,6 +132,39 @@ def guardrails(trials: list[TrialRow]) -> dict[str, Any]:
         "turns_mean": mean(turns),
         "turns_reported": len(turns),
     }
+
+
+# ------------------------------------------------------------ time split (SPEC section 13.2)
+
+
+SLOWEST_TASKS: Final = 5
+
+
+def time_totals(trials: list[TrialRow]) -> dict[str, Any]:
+    """Agent and judge time over the rows that report each value; null numbers when none do."""
+    agent = [row.latency_ms for row in trials if row.latency_ms is not None]
+    judge = [row.judge_latency_ms for row in trials if row.judge_latency_ms is not None]
+    return {
+        "agent_ms_total": sum(agent) if agent else None,
+        "agent_ms_mean": mean(agent),
+        "agent_ms_median": statistics.median(agent) if agent else None,
+        "agent_ms_max": max(agent) if agent else None,
+        "judge_ms_total": sum(judge) if judge else None,
+        "judge_reported": len(judge),
+    }
+
+
+def slowest_tasks(trials: list[TrialRow], task_ids: set[str]) -> list[dict[str, Any]]:
+    """The given tasks with the highest mean agent time, slowest first, at most SLOWEST_TASKS."""
+    times: dict[str, list[float]] = {}
+    for row in trials:
+        if row.task_id in task_ids and row.latency_ms is not None:
+            times.setdefault(row.task_id, []).append(row.latency_ms)
+    means = sorted(
+        ((sum(v) / len(v), task_id) for task_id, v in times.items()),
+        key=lambda entry: (-entry[0], entry[1]),
+    )
+    return [{"task_id": task_id, "agent_ms_mean": ms} for ms, task_id in means[:SLOWEST_TASKS]]
 
 
 # ------------------------------------------------------------ blocks

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass
-from typing import Any, Literal, assert_never
+import select
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from types import TracebackType
+from typing import IO, Any, Final, Literal, Self, assert_never
 
 from triana_evals.formats import (
     SCHEMA,
@@ -26,8 +31,14 @@ from triana_evals.formats import (
 from triana_evals.sockets import Socket, SocketError
 
 CheckErrorCode = Literal[
-    "state_missing_end_state", "judge_socket_missing", "judge_socket_failed", "regex_invalid"
+    "state_missing_end_state",
+    "judge_socket_missing",
+    "judge_socket_failed",
+    "regex_invalid",
+    "regex_failed",
+    "check_timeout",
 ]
+DEFAULT_CHECK_TIMEOUT: Final = 5.0
 
 
 @dataclass(frozen=True)
@@ -70,13 +81,105 @@ class Evidence:
         return [call for message in self.conversation for call in message.tool_calls]
 
 
-def evaluate(check: Check, evidence: Evidence, judge: Socket | None) -> Outcome:
+class PatternTimeout(Exception):
+    """A pattern search ran past the time limit and its worker was killed."""
+
+
+class PatternFailed(Exception):
+    """The pattern worker ended without an answer."""
+
+
+_WORKER_CODE: Final = """
+import json, re, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    found = re.search(request["pattern"], request["text"]) is not None
+    sys.stdout.write(json.dumps(found) + "\\n")
+    sys.stdout.flush()
+"""
+
+
+@dataclass
+class PatternMatcher:
+    """Runs `re.search` under a time limit (SPEC section 13.3).
+
+    Python cannot stop a running match in its own thread, so searches run in one child Python
+    process, started on the first search and reused after. A search past the limit kills the
+    child; the next search starts a fresh one. Use as a context manager so the child is ended.
+    """
+
+    timeout: float = DEFAULT_CHECK_TIMEOUT
+    _process: subprocess.Popen[str] | None = field(default=None, init=False, repr=False)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def search(self, pattern: str, text: str) -> bool:
+        process = self._worker()
+        stdin, stdout = _pipes(process)
+        try:
+            stdin.write(json.dumps({"pattern": pattern, "text": text}) + "\n")
+            stdin.flush()
+        except OSError as exc:
+            self.close()
+            raise PatternFailed from exc
+        ready, _, _ = select.select([stdout], [], [], self.timeout)
+        if not ready:
+            self.close()
+            raise PatternTimeout
+        line = stdout.readline()
+        if not line:
+            self.close()
+            raise PatternFailed
+        found: bool = json.loads(line)
+        return found
+
+    def close(self) -> None:
+        process, self._process = self._process, None
+        if process is None:
+            return
+        process.kill()
+        process.wait()
+        for pipe in (process.stdin, process.stdout):
+            if pipe is not None:
+                pipe.close()
+
+    def _worker(self) -> subprocess.Popen[str]:
+        if self._process is None or self._process.poll() is not None:
+            self.close()
+            self._process = subprocess.Popen(
+                [sys.executable, "-I", "-S", "-c", _WORKER_CODE],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+            )
+        return self._process
+
+
+def _pipes(process: subprocess.Popen[str]) -> tuple[IO[str], IO[str]]:
+    if process.stdin is None or process.stdout is None:
+        raise PatternFailed
+    return process.stdin, process.stdout
+
+
+def evaluate(
+    check: Check, evidence: Evidence, judge: Socket | None, matcher: PatternMatcher
+) -> Outcome:
     if isinstance(check, ContainsCheck):
         return contains(check, evidence)
     if isinstance(check, NotContainsCheck):
         return not_contains(check, evidence)
     if isinstance(check, RegexCheck):
-        return regex(check, evidence)
+        return regex(check, evidence, matcher)
     if isinstance(check, ToolCalledCheck):
         return tool_called(check, evidence)
     if isinstance(check, ToolNotCalledCheck):
@@ -110,12 +213,20 @@ def not_contains(check: NotContainsCheck, evidence: Evidence) -> Outcome:
     return PASS
 
 
-def regex(check: RegexCheck, evidence: Evidence) -> Outcome:
+def regex(check: RegexCheck, evidence: Evidence, matcher: PatternMatcher) -> Outcome:
+    """The pattern is compiled here, so an invalid one is reported without the worker; the search
+    itself runs under the matcher's time limit."""
     try:
-        pattern = re.compile(check.pattern)
+        re.compile(check.pattern)
     except re.error:
         return error("regex_invalid")
-    if pattern.search(evidence.text(check.scope)):
+    try:
+        found = matcher.search(check.pattern, evidence.text(check.scope))
+    except PatternTimeout:
+        return error("check_timeout")
+    except PatternFailed:
+        return error("regex_failed")
+    if found:
         return PASS
     return fail(f"no match for {check.pattern!r}")
 

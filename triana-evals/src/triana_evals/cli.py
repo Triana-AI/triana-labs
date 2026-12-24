@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -12,9 +13,9 @@ from typing import Any, Final, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
-from triana_evals import labelling, metrics, runner, scrub, store
+from triana_evals import dashboard, labelling, metrics, runner, scrub, store
 from triana_evals.adapters import chat_jsonl, tau2
-from triana_evals.checks import Evidence, evaluate
+from triana_evals.checks import DEFAULT_CHECK_TIMEOUT, Evidence, PatternMatcher, evaluate
 from triana_evals.formats import (
     NOISE_FLOOR_METHOD,
     SCHEMA,
@@ -72,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_trace_commands(commands)
     add_review_commands(commands)
     add_rejudge_command(commands)
+    add_dashboard_command(commands)
     return parser
 
 
@@ -106,6 +108,29 @@ def judge_lock(args: argparse.Namespace) -> StoredLock | None:
     if args.judge is None:
         raise InputError("--judge-lock needs --judge")
     return read_judge_lock(args.judge_lock)
+
+
+def positive_seconds(text: str) -> float:
+    """A `--check-timeout` value: a finite decimal number of seconds above 0."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number of seconds, got {text!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a number above 0, got {text!r}")
+    return value
+
+
+def check_timeout_option() -> argparse.ArgumentParser:
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument(
+        "--check-timeout",
+        type=positive_seconds,
+        default=DEFAULT_CHECK_TIMEOUT,
+        metavar="SECONDS",
+        help="time limit of each pattern check; past it the check is an error (default 5)",
+    )
+    return options
 
 
 def check_socket_options(args: argparse.Namespace) -> None:
@@ -357,7 +382,9 @@ def run_tasks_graduate(args: argparse.Namespace) -> Output:
 
 def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     run = commands.add_parser(
-        "run", parents=[set_options(), judge_lock_option()], help="run the task set"
+        "run",
+        parents=[set_options(), judge_lock_option(), check_timeout_option()],
+        help="run the task set",
     )
     run.add_argument("--agent", required=True, help="agent socket command")
     run.add_argument("--judge", help="judge socket command")
@@ -374,27 +401,14 @@ def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser
 
 def run_run(args: argparse.Namespace) -> Output:
     check_socket_options(args)
-    sockets = runner.RunSockets(
-        agent=Socket(args.agent, args.timeout, args.retries),
-        judge=None if args.judge is None else Socket(args.judge, args.timeout, args.retries),
-        judge_lock=judge_lock(args),
-    )
-    if args.resume is not None:
-        summary = runner.resume_run(args.set, args.resume, sockets)
-    else:
-        if args.k is None:
-            raise InputError("--k is required")
-        if args.label is None:
-            raise InputError("--label is required")
-        summary = runner.start_run(
-            args.set,
-            run_id=args.run_id,
-            label=args.label,
-            k=args.k,
-            note=args.note,
-            split=args.split,
-            sockets=sockets,
+    with PatternMatcher(args.check_timeout) as matcher:
+        sockets = runner.RunSockets(
+            agent=Socket(args.agent, args.timeout, args.retries),
+            judge=None if args.judge is None else Socket(args.judge, args.timeout, args.retries),
+            judge_lock=judge_lock(args),
+            matcher=matcher,
         )
+        summary = start_or_resume(args, sockets)
     data = {
         "run_id": summary.run_id,
         "graded": summary.graded,
@@ -407,6 +421,24 @@ def run_run(args: argparse.Namespace) -> Output:
         f"({summary.passed} passed, {summary.failed} failed), {summary.errors} error(s)"
     )
     return Output(data=data, text=text)
+
+
+def start_or_resume(args: argparse.Namespace, sockets: runner.RunSockets) -> runner.Summary:
+    if args.resume is not None:
+        return runner.resume_run(args.set, args.resume, sockets)
+    if args.k is None:
+        raise InputError("--k is required")
+    if args.label is None:
+        raise InputError("--label is required")
+    return runner.start_run(
+        args.set,
+        run_id=args.run_id,
+        label=args.label,
+        k=args.k,
+        note=args.note,
+        split=args.split,
+        sockets=sockets,
+    )
 
 
 def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -437,8 +469,14 @@ def task_splits(set_dir: Path) -> dict[str, Split]:
 
 def run_metrics(args: argparse.Namespace) -> Output:
     run = runner.load_run(args.set, args.run_id)
-    report = metrics.run_report(run, task_splits(args.set))
-    return Output(data=report, text=render_metrics(report, run.manifest.rejudged_from))
+    splits = task_splits(args.set)
+    report = metrics.run_report(run, splits)
+    times = {"overall": metrics.time_totals(run.trials)}
+    for name in metrics.SPLITS:
+        times[name] = metrics.time_totals(
+            [row for row in run.trials if splits.get(row.task_id) == name]
+        )
+    return Output(data=report, text=render_metrics(report, run.manifest.rejudged_from, times))
 
 
 def run_diff(args: argparse.Namespace) -> Output:
@@ -532,7 +570,7 @@ def add_trace_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
 
     grade = commands.add_parser(
         "grade-traces",
-        parents=[*options, judge_lock_option()],
+        parents=[*options, judge_lock_option(), check_timeout_option()],
         help="apply conversation checks to traces",
     )
     grade.add_argument("--traces", type=Path, required=True, help="traces directory")
@@ -586,7 +624,8 @@ def run_grade_traces(args: argparse.Namespace) -> Output:
     checks = read_checks_file(args.checks)
     traces = store.load_traces(args.traces)
     judge = None if args.judge is None else Socket(args.judge, JUDGE_TIMEOUT, 0)
-    report, error_reasons = grade_traces(traces, checks, judge)
+    with PatternMatcher(args.check_timeout) as matcher:
+        report, error_reasons = grade_traces(traces, checks, judge, matcher)
     report["judge"] = None if args.judge is None else to_data(socket_ref(args.judge, lock))
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -595,7 +634,7 @@ def run_grade_traces(args: argparse.Namespace) -> Output:
 
 
 def grade_traces(
-    traces: list[Trace], checks: list[Check], judge: Socket | None
+    traces: list[Trace], checks: list[Check], judge: Socket | None, matcher: PatternMatcher
 ) -> tuple[dict[str, Any], dict[str, set[str]]]:
     """The grade-traces result, and for the text output the error reasons of each check."""
     rows: dict[str, dict[str, Any]] = {
@@ -606,7 +645,7 @@ def grade_traces(
     overall = {"graded": 0, "failed": 0}
     for trace in traces:
         evidence = Evidence(conversation=list(trace.messages), end_state=None)
-        outcomes = [(check.id, evaluate(check, evidence, judge)) for check in checks]
+        outcomes = [(check.id, evaluate(check, evidence, judge, matcher)) for check in checks]
         for check_id, outcome in outcomes:
             row = rows[check_id]
             if outcome.result == "error":
@@ -783,7 +822,7 @@ def run_triage(args: argparse.Namespace) -> Output:
 def add_rejudge_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     rejudge = commands.add_parser(
         "rejudge",
-        parents=[set_options(), judge_lock_option()],
+        parents=[set_options(), judge_lock_option(), check_timeout_option()],
         help="grade a complete run's saved transcripts again with a new judge, as a new run",
     )
     rejudge.add_argument("run_id", help="the complete run to grade again")
@@ -798,7 +837,8 @@ def run_rejudge(args: argparse.Namespace) -> Output:
     check_socket_options(args)
     lock = judge_lock(args)
     judge = Socket(args.judge, args.timeout, args.retries)
-    summary = runner.rejudge_run(args.set, args.run_id, args.new_run_id, judge, lock)
+    with PatternMatcher(args.check_timeout) as matcher:
+        summary = runner.rejudge_run(args.set, args.run_id, args.new_run_id, judge, lock, matcher)
     data = {
         "run_id": summary.run_id,
         "rejudged_from": args.run_id,
@@ -814,6 +854,38 @@ def run_rejudge(args: argparse.Namespace) -> Output:
     return Output(data=data, text=text)
 
 
+# ------------------------------------------------------------ dashboard
+
+
+def add_dashboard_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    page = commands.add_parser(
+        "dashboard", parents=[json_option()], help="write one self-contained HTML results page"
+    )
+    page.add_argument(
+        "--set",
+        dest="sets",
+        action="append",
+        required=True,
+        metavar="[NAME=]DIR",
+        help="eval set directory, optionally with a display name; may be repeated",
+    )
+    page.add_argument("--out", type=Path, required=True, help="the HTML file to write")
+    page.add_argument("--title", default=dashboard.DEFAULT_TITLE)
+    page.add_argument("--force", action="store_true", help="replace an existing --out file")
+    page.set_defaults(handler=run_dashboard)
+
+
+def run_dashboard(args: argparse.Namespace) -> Output:
+    sources = dashboard.parse_sources(args.sets)
+    if args.out.exists() and not args.force:
+        raise InputError(f"{args.out} already exists; pass --force to replace it")
+    data = dashboard.build_data(sources, args.title)
+    dashboard.write_page(args.out, data)
+    runs = sum(len(entry["runs"]) for entry in data["sets"])
+    text = f"wrote dashboard for {len(sources)} set(s), {runs} run(s) to {args.out}"
+    return Output(data=data, text=text)
+
+
 # ------------------------------------------------------------ text rendering
 
 
@@ -824,7 +896,9 @@ def number(value: float | None, digits: int = 3) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
 
-def render_block(name: str, block: dict[str, Any], *, per_task: bool) -> list[str]:
+def render_block(
+    name: str, block: dict[str, Any], *, per_task: bool, time: dict[str, Any] | None
+) -> list[str]:
     if block["tasks"] == 0:
         return [f"{name}: no graded trials and no errors"]
     k = block["k"]
@@ -848,6 +922,8 @@ def render_block(name: str, block: dict[str, Any], *, per_task: bool) -> list[st
         pass_k,
         render_guardrails(block["guardrails"], graded),
     ]
+    if time is not None and graded:
+        lines.append(render_time(time, graded))
     if per_task:
         lines += [
             f"  {row['task_id']}: {row['passed']} of {row['graded']} passed "
@@ -873,7 +949,22 @@ def render_guardrails(guard: dict[str, Any], graded: int) -> str:
     return f"  guardrails: {cost}; {latency}; {turns}"
 
 
-def render_metrics(report: dict[str, Any], rejudged_from: str | None) -> str:
+def seconds(ms: float | None) -> str:
+    return "n/a" if ms is None else f"{ms / 1000:.1f}"
+
+
+def render_time(time: dict[str, Any], graded: int) -> str:
+    return (
+        f"  time: agent total {seconds(time['agent_ms_total'])} s, "
+        f"median {seconds(time['agent_ms_median'])} s, max {seconds(time['agent_ms_max'])} s; "
+        f"judge total {seconds(time['judge_ms_total'])} s "
+        f"({time['judge_reported']} of {graded} trials reported)"
+    )
+
+
+def render_metrics(
+    report: dict[str, Any], rejudged_from: str | None, times: dict[str, dict[str, Any]]
+) -> str:
     header = (
         f"run {report['run_id']}: agent {report['agent_label']}, "
         f"set version {report['set_version']}, k {report['k']}, status {report['status']}"
@@ -883,9 +974,9 @@ def render_metrics(report: dict[str, Any], rejudged_from: str | None) -> str:
         lines.append(f"rejudged from {rejudged_from}: same transcripts, graded by a new judge")
     if report["status"] != "complete":
         lines.append("warning: this run is incomplete; the numbers cover only finished trials")
-    lines += render_block("overall", report["overall"], per_task=True)
+    lines += render_block("overall", report["overall"], per_task=True, time=times["overall"])
     for name, block in report["splits"].items():
-        lines += render_block(f"split {name}", block, per_task=False)
+        lines += render_block(f"split {name}", block, per_task=False, time=times[name])
     return "\n".join(lines)
 
 
@@ -917,9 +1008,11 @@ def render_diff(report: dict[str, Any]) -> str:
         shown = ", ".join(f"{name} {count}" for name, count in counts.items())
         lines.append(f"failures by triage bucket ({tag.upper()}): {shown}")
     for tag, run in (("A", a), ("B", b)):
-        lines += render_block(f"{tag} overall (shared tasks)", run["overall"], per_task=False)
+        lines += render_block(
+            f"{tag} overall (shared tasks)", run["overall"], per_task=False, time=None
+        )
         for name, block in run["splits"].items():
-            lines += render_block(f"{tag} split {name}", block, per_task=False)
+            lines += render_block(f"{tag} split {name}", block, per_task=False, time=None)
     saved = report.get("noise_floor_saved")
     if saved is not None:
         note = "replaced the older value" if saved["replaced"] else "no older value"

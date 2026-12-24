@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, get_args
 
 from triana_evals import store
-from triana_evals.checks import Evidence, count_turns, evaluate
+from triana_evals.checks import Evidence, PatternMatcher, count_turns, evaluate
 from triana_evals.formats import (
     SCHEMA,
     AgentResponse,
@@ -19,6 +20,7 @@ from triana_evals.formats import (
     ErrorRow,
     Grade,
     InputError,
+    JudgeCheck,
     Message,
     Model,
     RunManifest,
@@ -53,6 +55,8 @@ class RunSockets:
     judge: Socket | None
     judge_lock: StoredLock | None
     """The stored `--judge-lock`; only ever set together with `judge`."""
+    matcher: PatternMatcher
+    """Runs the pattern checks under the `--check-timeout` limit."""
 
     def judge_ref(self) -> SocketRef | None:
         return None if self.judge is None else socket_ref(self.judge.command, self.judge_lock)
@@ -222,6 +226,7 @@ def run_trial(
         trial,
         evidence,
         sockets.judge,
+        sockets.matcher,
         cost_usd=response.cost_usd,
         latency_ms=response.latency_ms,
     )
@@ -233,19 +238,29 @@ def grade_trial(
     trial: int,
     evidence: Evidence,
     judge: Socket | None,
+    matcher: PatternMatcher,
     *,
     cost_usd: float | None,
     latency_ms: float | None,
 ) -> TrialRow | ErrorRow:
-    """Grade every check of the task on the evidence. An errored check makes it an error row."""
+    """Grade every check of the task on the evidence. An errored check does not stop the later
+    checks (SPEC section 13.3), but it makes the trial one error row naming every errored check.
+    `judge_latency_ms` sums the wall time of the judge checks, null when none ran."""
     results: list[CheckResult] = []
+    errored: list[str] = []
+    judge_ms: float | None = None
     for check in task.checks:
-        outcome = evaluate(check, evidence, judge)
+        started = time.perf_counter()
+        outcome = evaluate(check, evidence, judge, matcher)
+        if isinstance(check, JudgeCheck):
+            judge_ms = (judge_ms or 0.0) + (time.perf_counter() - started) * 1000
         if outcome.result == "error":
-            detail = f"check {check.id}: {outcome.reason}"
-            return _error_row(run_id, task.id, trial, "check_error", detail)
+            errored.append(f"check {check.id}: {outcome.reason}")
+            continue
         result: Grade = "pass" if outcome.result == "pass" else "fail"
         results.append(CheckResult(id=check.id, result=result, reason=outcome.reason))
+    if errored:
+        return _error_row(run_id, task.id, trial, "check_error", "; ".join(errored))
     return TrialRow(
         schema=SCHEMA,
         run_id=run_id,
@@ -255,13 +270,19 @@ def grade_trial(
         checks=results,
         cost_usd=cost_usd,
         latency_ms=latency_ms,
+        judge_latency_ms=judge_ms,
         turns=count_turns(evidence.conversation),
         triage=None,
     )
 
 
 def rejudge_run(
-    set_dir: Path, source_id: str, new_id: str, judge: Socket, judge_lock: StoredLock | None
+    set_dir: Path,
+    source_id: str,
+    new_id: str,
+    judge: Socket,
+    judge_lock: StoredLock | None,
+    matcher: PatternMatcher,
 ) -> Summary:
     """Grade the saved transcripts of a complete run again with a new judge, as a new run
     (SPEC section 11). Never calls an agent and never changes the source run."""
@@ -317,6 +338,7 @@ def rejudge_run(
                     trial,
                     evidence,
                     judge,
+                    matcher,
                     cost_usd=None if old is None else old.cost_usd,
                     latency_ms=None if old is None else old.latency_ms,
                 )

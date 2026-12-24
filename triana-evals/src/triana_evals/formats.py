@@ -183,6 +183,10 @@ class TrialRow(Model):
     checks: list[CheckResult]
     cost_usd: float | None
     latency_ms: float | None
+    """The agent socket call."""
+    judge_latency_ms: float | None = None
+    """Summed wall time of the judge calls made while grading (SPEC section 13.2); null when no
+    judge check ran, and in rows written before step 9."""
     turns: NonNegativeInt | None
     triage: TriageBucket | None
 
