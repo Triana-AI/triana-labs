@@ -520,3 +520,128 @@ read against the wrong floor. This overrides the earlier noise-floor text where 
   `noise_floor.value` is null and the verdict is `unknown`.
 - An entry stored earlier under a bare set version therefore applies only to runs with no judge.
   Runs with a judge read `unknown` until a floor is saved for that judge.
+
+## 12. Data upkeep: trace to task, blind labelling, stale labels (step 8)
+
+Why: turning a real conversation into a task was manual; a person who sees the judge's verdict
+before grading is pulled toward it; and a label given for one wording of a check was still counted
+after the check was reworded. This section overrides earlier text where they differ.
+
+### `tasks from-trace`
+
+`tasks from-trace TRACE_FILE --list` prints one line per message of the trace: its index (from 0),
+its role, the names of its tool calls, and the first 80 characters of its text. It needs no `--set`
+and writes nothing. With `--json`: `{trace_id, scrubbed, messages: [{index, role, tool_calls: [name,
+...], preview}]}`.
+
+`tasks from-trace TRACE_FILE --cut N --id ID --checks FILE --reason TEXT [--tags A,B] [--split S]
+[--context FILE] [--allow-unscrubbed]` adds one replay task built from the trace.
+
+- `TRACE_FILE` is one trace file as written by `import`. A missing, malformed or wrong-schema file
+  exits 2.
+- The task's `conversation` is the trace's messages from index 0 to `N` inclusive, unchanged. The
+  message at index `N` must have role `user`; otherwise, or when `N` is out of range, exit 2.
+- `--checks FILE` is a JSON list of Check with at least one item. `--context FILE` is a JSON object
+  stored as the task's `context`. `--tags` is a comma-separated list (default none). `--split`
+  defaults to `tune`.
+- The task gets `kind: replay`, `status: active` and `source_trace` set to the trace's `id`.
+- A trace with `scrubbed: false` is refused with exit 2 unless `--allow-unscrubbed` is given.
+- From there it behaves exactly as `tasks add`: same validation, same refusal of an existing or
+  retired id, one changelog line with action `add`, same output.
+- `--list` together with any of `--cut`, `--id`, `--checks` exits 2. Without `--list`, a missing
+  `--cut`, `--id`, `--checks` or `--reason` exits 2.
+
+### Blind labelling
+
+`label-queue RUN_ID --out FILE [--n N] [--seed S]` writes a sheet of judge verdicts for a person to
+grade without seeing them.
+
+- Exit 2 when: the run does not exist; the current set version differs from the run's (the question
+  text is read from the current task files); `--out` is missing or the file already exists; `N` is
+  below 1.
+- A candidate item is one `judge` check result (`pass` or `fail`) in one trial row of the run, for
+  which no label with the same target and check id exists yet in `labels.jsonl`.
+- With `--n N` (default 50) the sheet holds at most `N` items, chosen at random with `--seed`
+  (default 0): up to `N // 2` whose verdict is `fail` and the rest `pass`; when one side has too
+  few, the other side fills the remainder. With fewer than `N` candidates, all are taken. The same
+  run, labels, `N` and seed give the same sheet. Items are in a seeded random order that does not
+  follow the verdict.
+- The sheet is `{schema, run_id, seed, items: [{target, check_id, question, scope, text, grade}]}`.
+  `target` is `<run_id>/<task_id>/<trial>`. `question` and `scope` come from the check. `text` is
+  the text the judge was given for that scope, built from the saved transcript. `grade` is null.
+- The sheet never contains the judge's verdict, the judge's reason, the trial's grade or any other
+  check's result. The command's own output gives the number of items written and nothing about how
+  many were passes or fails; `--json` gives `{run_id, out, items}`.
+- A run with no candidate item exits 0 and writes a sheet with an empty `items` list.
+
+`label --from FILE --who NAME` records a filled sheet.
+
+- Each item whose `grade` is `pass` or `fail` becomes one label. Items whose `grade` is null are
+  skipped. Any other `grade` value, or a file that is not a sheet, exits 2 and writes nothing.
+- It prints how many labels were written and how many items were skipped; `--json` gives
+  `{written, skipped}`.
+- `--from` together with the positional `TARGET CHECK_ID GRADE` exits 2.
+
+### Stale labels
+
+- A label gains `check_sha`: a string or null; a label line without the key reads as null.
+- When a label is written (by `label` or `label --from`) for a trial target, and the set has an
+  active or retired task with that task id holding a check with that check id, `check_sha` is the
+  first 12 hex characters of the SHA-256 of the canonical JSON of that check as stored in the task
+  file now. Otherwise it is null. Labels on `trace:` targets always have null.
+- A label is **stale** when its `check_sha` is not null and differs from the `check_sha` computed
+  the same way from the current task file, or when that task or check no longer exists. A label
+  with a null `check_sha` is never stale.
+- `agree` applies "latest line wins" first, then drops stale labels. Each check in its output gains
+  `stale`: the number of labels dropped for that check. `labelled`, `agree` and the two error counts
+  cover the remaining labels only. `labels` in `agree --json` counts the labels used, so it excludes
+  stale ones. A check whose labels are all stale still appears, with `labelled: 0`.
+- The text output of `agree` shows the stale count for every check that has one.
+
+### Clarifications for step 8
+
+- `tasks from-trace --list` works on an unscrubbed trace (exit 0) and reports `scrubbed: false`.
+- `tasks from-trace` (build form) needs `--set` and prints what `tasks add` prints, text and
+  `--json`. A `--context` file that is not a JSON object exits 2.
+- The stored task's `conversation` is the trace's messages as the task format stores them (defaults
+  filled in), in the same order with the same roles, text and tool calls.
+- `label --from` needs `--who`; without it, exit 2.
+- `label-queue` writes only the `--out` file, which may be anywhere. The sheet is written like every
+  other JSON file (sorted keys, one trailing newline). Nothing in the set directory changes.
+- In the text output of `agree`, the line of a check that has stale labels contains `stale N`.
+- A task whose file is no longer in the set counts as "the task no longer exists".
+
+### Corrections after the first cold trial (step 8)
+
+Found when a fresh coding agent used the tool with only `AGENT.md`. They override earlier text.
+
+**The noise floor is the interval half-width, not the size of the mean.** Two baseline runs with
+the same total but four flipped tasks stored a floor of 0, because signed differences cancel.
+
+- The stored `value` is the half-width of the 95% interval of the paired difference between the two
+  runs: `t * sd / sqrt(m)` over the `m` shared tasks, with the same t table `diff` uses.
+- The entry gains `method`, always `"t_half_width"`: `{value, method, run_a, run_b, time}`.
+- `diff A B --save-noise-floor` exits 2 when the two runs share fewer than 2 tasks, since there is no
+  interval. Nothing is stored.
+- The verdict is `inside` when the absolute mean paired difference of the compared runs is less than
+  or equal to the stored value, else `outside`.
+- An entry without `method` was computed the old way and is ignored when reading: `noise_floor.value`
+  is null and the verdict is `unknown`. Saving under its key replaces it (`replaced: true`).
+- The text printed on saving contains `95% half-width`.
+
+**Scrub placeholders in a task are flagged.** A user message that was only an email address became
+`[email]`, and the agent under test could never identify the customer.
+
+- `tasks add`, `tasks edit` and `tasks from-trace` write one line to standard error when any message
+  text of the task's conversation contains `[email]`, `[phone]` or `[scrubbed]`. The line starts
+  with `warning:`, names the task id and each placeholder found with its count. The exit code and
+  standard output do not change.
+
+**`run` shows progress.**
+
+- `run`, `run --resume` and `rejudge` write one line to standard error for each trial they finish:
+  `<task_id> trial <n>: <outcome>`, where the outcome is `pass`, `fail` or `error`. Trials skipped by
+  `--resume` and error rows copied by `rejudge` get no line. Standard output is unchanged.
+- A trial that `run --resume` or `rejudge` actually runs and that ends as an error gets a progress
+  line with outcome `error`.
+- `diff A B` without `--save-noise-floor` still exits 0 with fewer than 2 shared tasks, as before.

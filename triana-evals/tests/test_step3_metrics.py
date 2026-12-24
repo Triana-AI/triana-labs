@@ -24,6 +24,7 @@ from conftest import (
     planned_agent,
     write_json,
 )
+from step8_support import half_width
 
 Z = 1.96
 T_TABLE = [
@@ -641,7 +642,7 @@ def test_warning_k_differs(tmp_path: Path, set_dir: Path, work: Path) -> None:
 
 
 def two_runs_for_floor(tmp_path: Path, set_dir: Path, work: Path) -> None:
-    """Set with t1, t2 and runs ra, rb whose paired mean is -0.25 (abs 0.25)."""
+    """Set with t1, t2 and runs ra, rb: paired differences -0.5 and 0 (mean -0.25)."""
     seed(set_dir, work, *tasks_t("t1", "t2"))
     make_run(tmp_path, set_dir, "ra", {"t1": ["pass", "pass"], "t2": ["fail", "fail"]})
     make_run(tmp_path, set_dir, "rb", {"t1": ["pass", "fail"], "t2": ["fail", "fail"]})
@@ -651,17 +652,22 @@ def floor_file(set_dir: Path) -> dict[str, Any]:
     return json.loads((set_dir / "noise_floor.json").read_text(encoding="utf-8"))
 
 
+# SPEC s12: the stored floor is the 95% half-width t * sd / sqrt(m) of the paired differences.
+FLOOR_AB = half_width([-0.5, 0.0])
+
+
 def test_save_noise_floor(tmp_path: Path, set_dir: Path, work: Path) -> None:
     two_runs_for_floor(tmp_path, set_dir, work)
     d = diff(set_dir, "ra", "rb", "--save-noise-floor")
     assert d["paired"]["mean"] == pytest.approx(-0.25)
-    assert d["noise_floor_saved"] == {"value": pytest.approx(0.25), "replaced": False}
+    assert d["noise_floor_saved"] == {"value": pytest.approx(FLOOR_AB), "replaced": False}
     stored = floor_file(set_dir)
     assert stored["schema"] == "triana-evals/1"
     assert set(stored) == {"schema", "entries"}
     entry = stored["entries"][set_version(set_dir)]
-    assert set(entry) == {"value", "run_a", "run_b", "time"}
-    assert entry["value"] == pytest.approx(0.25)
+    assert set(entry) == {"value", "method", "run_a", "run_b", "time"}
+    assert entry["method"] == "t_half_width"
+    assert entry["value"] == pytest.approx(FLOOR_AB)
     assert entry["run_a"] == "ra" and entry["run_b"] == "rb"
     assert TS.match(entry["time"])
 
@@ -679,9 +685,9 @@ def test_save_noise_floor_again_replaces(tmp_path: Path, set_dir: Path, work: Pa
 def test_save_noise_floor_different_labels_exits_2(
     tmp_path: Path, set_dir: Path, work: Path
 ) -> None:
-    seed(set_dir, work, *tasks_t("t1"))
-    make_run(tmp_path, set_dir, "ra", {"t1": ["pass"]}, label="v1")
-    make_run(tmp_path, set_dir, "rb", {"t1": ["pass"]}, label="v2")
+    seed(set_dir, work, *tasks_t("t1", "t2"))
+    make_run(tmp_path, set_dir, "ra", {"t1": ["pass"], "t2": ["pass"]}, label="v1")
+    make_run(tmp_path, set_dir, "rb", {"t1": ["pass"], "t2": ["pass"]}, label="v2")
     r = cli("diff", "ra", "rb", "--save-noise-floor", "--set", set_dir)
     assert r.returncode == 2
     assert not (set_dir / "noise_floor.json").exists()
@@ -690,29 +696,42 @@ def test_save_noise_floor_different_labels_exits_2(
 def test_save_noise_floor_different_set_versions_exits_2(
     tmp_path: Path, set_dir: Path, work: Path
 ) -> None:
-    seed(set_dir, work, *tasks_t("t1"))
-    make_run(tmp_path, set_dir, "ra", {"t1": ["pass"]})
+    seed(set_dir, work, *tasks_t("t1", "t2"))
+    make_run(tmp_path, set_dir, "ra", {"t1": ["pass"], "t2": ["pass"]})
     edited = write_json(work / "t1.edit.json", make_task("t1", tags=["changed"]))
     assert cli("tasks", "edit", edited, "--reason", "tweak", "--set", set_dir).returncode == 0
-    make_run(tmp_path, set_dir, "rb", {"t1": ["pass"]})
+    make_run(tmp_path, set_dir, "rb", {"t1": ["pass"], "t2": ["pass"]})
     r = cli("diff", "ra", "rb", "--save-noise-floor", "--set", set_dir)
     assert r.returncode == 2
     assert not (set_dir / "noise_floor.json").exists()
 
 
-def test_noise_floor_verdicts(tmp_path: Path, set_dir: Path, work: Path) -> None:
+def test_noise_floor_verdicts_with_a_wide_floor(tmp_path: Path, set_dir: Path, work: Path) -> None:
     two_runs_for_floor(tmp_path, set_dir, work)
-    diff(set_dir, "ra", "rb", "--save-noise-floor")  # stored value 0.25
-    # rc: t1 2/2, t2 1/2 -> d = 0, 0.5 -> mean 0.25 (exactly the floor)
+    diff(set_dir, "ra", "rb", "--save-noise-floor")
+    # rc: t1 2/2, t2 1/2 -> d = 0, 0.5 -> mean 0.25
     make_run(tmp_path, set_dir, "rc", {"t1": ["pass", "pass"], "t2": ["pass", "fail"]})
     # rd: t1 2/2, t2 2/2 -> d = 0, 1.0 -> mean 0.5
     make_run(tmp_path, set_dir, "rd", {"t1": ["pass", "pass"], "t2": ["pass", "pass"]})
     # re: identical to ra -> mean 0
     make_run(tmp_path, set_dir, "re", {"t1": ["pass", "pass"], "t2": ["fail", "fail"]})
-    for other, verdict in (("rc", "inside"), ("rd", "outside"), ("re", "inside")):
+    for other in ("rc", "rd", "re"):
         nf = diff(set_dir, "ra", other)["noise_floor"]
-        assert nf["value"] == pytest.approx(0.25), other
-        assert nf["verdict"] == verdict, other
+        assert nf["value"] == pytest.approx(FLOOR_AB), other
+        assert nf["verdict"] == "inside", other  # every mean is below the wide floor
+
+
+def test_noise_floor_verdicts_with_a_zero_floor(tmp_path: Path, set_dir: Path, work: Path) -> None:
+    two_runs_for_floor(tmp_path, set_dir, work)
+    # r0 repeats ra exactly, so every paired difference is 0 and the floor is 0.
+    make_run(tmp_path, set_dir, "r0", {"t1": ["pass", "pass"], "t2": ["fail", "fail"]})
+    d = diff(set_dir, "ra", "r0", "--save-noise-floor")
+    assert d["noise_floor_saved"]["value"] == pytest.approx(0.0)
+    make_run(tmp_path, set_dir, "rc", {"t1": ["pass", "pass"], "t2": ["pass", "fail"]})
+    # Mean 0 against floor 0: equal counts as inside. Mean -0.25 and 0.25: outside.
+    assert diff(set_dir, "ra", "r0")["noise_floor"]["verdict"] == "inside"
+    assert diff(set_dir, "ra", "rb")["noise_floor"]["verdict"] == "outside"
+    assert diff(set_dir, "ra", "rc")["noise_floor"]["verdict"] == "outside"
 
 
 def test_noise_floor_unknown_when_nothing_stored(tmp_path: Path, set_dir: Path, work: Path) -> None:
@@ -725,11 +744,12 @@ def test_noise_floor_unknown_when_nothing_stored(tmp_path: Path, set_dir: Path, 
 def test_noise_floor_unknown_when_set_versions_differ(
     tmp_path: Path, set_dir: Path, work: Path
 ) -> None:
-    seed(set_dir, work, *tasks_t("t1"))
-    make_run(tmp_path, set_dir, "r0", {"t1": ["pass", "pass"]})
+    seed(set_dir, work, *tasks_t("t1", "t2"))
+    both = ["pass", "pass"]
+    make_run(tmp_path, set_dir, "r0", {"t1": both, "t2": both})
     edited = write_json(work / "t1.edit.json", make_task("t1", tags=["changed"]))
     assert cli("tasks", "edit", edited, "--reason", "tweak", "--set", set_dir).returncode == 0
-    make_run(tmp_path, set_dir, "r1", {"t1": ["pass", "pass"]})
-    make_run(tmp_path, set_dir, "r2", {"t1": ["pass", "fail"]})
+    make_run(tmp_path, set_dir, "r1", {"t1": both, "t2": both})
+    make_run(tmp_path, set_dir, "r2", {"t1": ["pass", "fail"], "t2": both})
     diff(set_dir, "r1", "r2", "--save-noise-floor")
     assert diff(set_dir, "r0", "r2")["noise_floor"]["verdict"] == "unknown"

@@ -9,6 +9,11 @@ from typing import Any
 import pytest
 from conftest import CliResult, agent_command, cli, make_task, scripted_agent, seed_tasks
 from step7_support import judge_script, read_manifest, write_lock
+from step8_support import half_width
+
+KEYS = {"value", "method", "run_a", "run_b", "time"}  # SPEC s12: noise floor method
+HW_ONE = half_width([-1, 0, 0])  # one of three tasks flips from pass to fail
+HW_TWO = half_width([-1, -1, 0])
 
 
 @pytest.fixture
@@ -81,7 +86,13 @@ def write_entries(set_dir: Path, values: dict[str, float]) -> None:
     body = {
         "schema": "triana-evals/1",
         "entries": {
-            key: {"value": v, "run_a": "x", "run_b": "y", "time": "2026-01-01T00:00:00Z"}
+            key: {
+                "value": v,
+                "method": "t_half_width",
+                "run_a": "x",
+                "run_b": "y",
+                "time": "2026-01-01T00:00:00Z",
+            }
             for key, v in values.items()
         },
     }
@@ -96,8 +107,8 @@ def test_save_with_no_judge_uses_the_bare_set_version_key(tmp_path: Path, seeded
     assert diff(seeded, "na", "nb", "--save-noise-floor")["noise_floor_saved"]["replaced"] is False
     stored = entries(seeded)
     assert set(stored) == {set_version(seeded)}
-    assert set(stored[set_version(seeded)]) == {"value", "run_a", "run_b", "time"}
-    assert stored[set_version(seeded)]["value"] == pytest.approx(1 / 3)
+    assert set(stored[set_version(seeded)]) == KEYS
+    assert stored[set_version(seeded)]["value"] == pytest.approx(HW_ONE)
 
 
 def test_save_with_a_judge_uses_set_version_and_identity_key(tmp_path: Path, seeded: Path) -> None:
@@ -106,8 +117,8 @@ def test_save_with_a_judge_uses_set_version_and_identity_key(tmp_path: Path, see
     stored = entries(seeded)
     key = f"{set_version(seeded)}:{ident}"
     assert set(stored) == {key}
-    assert set(stored[key]) == {"value", "run_a", "run_b", "time"}
-    assert stored[key]["value"] == pytest.approx(1 / 3)
+    assert set(stored[key]) == KEYS
+    assert stored[key]["value"] == pytest.approx(HW_ONE)
     assert stored[key]["run_a"] == "xa" and stored[key]["run_b"] == "xb"
 
 
@@ -138,19 +149,19 @@ def test_saving_for_one_judge_leaves_other_entries_alone(tmp_path: Path, seeded:
     assert set(stored) == {sv, f"{sv}:{ix}", f"{sv}:{iy}"}
     assert stored[sv] == before_bare
     assert stored[f"{sv}:{ix}"] == before_x
-    assert stored[f"{sv}:{iy}"]["value"] == pytest.approx(2 / 3)
-    assert before_bare["value"] == pytest.approx(1.0)
-    assert before_x["value"] == pytest.approx(1 / 3)
+    assert stored[f"{sv}:{iy}"]["value"] == pytest.approx(HW_TWO)
+    assert before_bare["value"] == pytest.approx(0.0)
+    assert before_x["value"] == pytest.approx(HW_ONE)
 
 
 def test_replaced_is_per_key(tmp_path: Path, seeded: Path) -> None:
     pair(tmp_path, seeded, "x", ("t1",), judge=judge_script(tmp_path, "jx"))
     pair(tmp_path, seeded, "y", ("t1", "t2"), judge=judge_script(tmp_path, "jy"))
     first_x = diff(seeded, "xa", "xb", "--save-noise-floor")
-    assert first_x["noise_floor_saved"] == {"value": pytest.approx(1 / 3), "replaced": False}
+    assert first_x["noise_floor_saved"] == {"value": pytest.approx(HW_ONE), "replaced": False}
     # Another key for the same set version exists, but this key is new.
     first_y = diff(seeded, "ya", "yb", "--save-noise-floor")
-    assert first_y["noise_floor_saved"] == {"value": pytest.approx(2 / 3), "replaced": False}
+    assert first_y["noise_floor_saved"] == {"value": pytest.approx(HW_TWO), "replaced": False}
     # Same key again: replaced.
     again_x = diff(seeded, "xa", "xa", "--save-noise-floor")
     assert again_x["noise_floor_saved"] == {"value": pytest.approx(0.0), "replaced": True}
@@ -165,7 +176,7 @@ def test_first_save_with_a_judge_when_a_bare_entry_exists_is_not_a_replacement(
     diff(seeded, "na", "nb", "--save-noise-floor")
     d = diff(seeded, "xa", "xb", "--save-noise-floor")
     assert d["noise_floor_saved"]["replaced"] is False
-    assert entries(seeded)[set_version(seeded)]["value"] == pytest.approx(1 / 3)
+    assert entries(seeded)[set_version(seeded)]["value"] == pytest.approx(HW_ONE)
 
 
 # ------------------------------------------------------------ reading
@@ -192,12 +203,13 @@ def test_save_then_read_round_trip_per_judge(tmp_path: Path, seeded: Path) -> No
     diff(seeded, "xa", "xb", "--save-noise-floor")
     diff(seeded, "ya", "yb", "--save-noise-floor")
     assert diff(seeded, "xa", "xb")["noise_floor"] == {
-        "value": pytest.approx(1 / 3),
+        "value": pytest.approx(HW_ONE),
         "verdict": "inside",
     }
+    # Every task flips, so the paired differences are all equal and the floor is 0.
     assert diff(seeded, "ya", "yb")["noise_floor"] == {
-        "value": pytest.approx(1.0),
-        "verdict": "inside",
+        "value": pytest.approx(0.0),
+        "verdict": "outside",
     }
 
 

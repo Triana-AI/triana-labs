@@ -27,7 +27,7 @@ from conftest import (
 )
 
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-LABEL_FIELDS = {"schema", "target", "check_id", "grade", "who", "time"}
+LABEL_FIELDS = {"schema", "target", "check_id", "grade", "who", "time", "check_sha"}  # SPEC s12
 
 
 def label(set_dir: Path, target: str, check_id: str, grade: str, who: str = "rater-1") -> Any:
