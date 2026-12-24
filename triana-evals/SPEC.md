@@ -1151,6 +1151,20 @@ In the Runs view:
 - The address hash also holds `run`, `task` and `trial`, so a trial can be reopened.
 - All fetched text is put on the page as text, never as markup.
 - In a snapshot (embedded data) the drill-down is replaced by `id="drill-unavailable"`, which says
-  that trials are shown by `triana-evals app`. The snapshot file does not name `api/run` data.
+  that trials are shown by `triana-evals app`. The snapshot makes no request for a run or a trial.
 
 Out of scope: labelling, re-running or re-judging from the app, search across transcripts.
+
+### 17.7 Clarifications for step 13
+
+- "No longer in the suite" means the task file is absent from `tasks/`. A retired task is still in
+  the suite: it is listed with its stored `split` and `tags`, and `task` and `kind` are served.
+- A task is held-out by its current split in the suite. A task whose file is gone cannot be known
+  as held-out, so it is listed.
+- Order of checks on both routes: `Host` (403), then parameters (400), then unknown names (404),
+  then the held-out refusal (403).
+- `run`, `task` and `suite` are compared to the names on disk exactly (case included).
+- `judge.jsonl` is written like the other `.jsonl` files (compact JSON per line); the order of
+  keys inside a line is not specified. The order of lines is the order the calls returned: the
+  run's task order for `run`, sorted task id order for `rejudge`.
+- A page id is the literal text `id="NAME"` in the page file, once.
