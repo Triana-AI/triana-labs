@@ -928,3 +928,109 @@ data object keeps its keys.
 - `held_out_graded` is counted for every run, complete or not.
 - The words "suite", "eval run" and "grader" appear in the static page text, not only in text drawn
   by script.
+
+## 16. The dashboard as a local app: live data, levels, history, coverage (step 12)
+
+Why: the owner read the step 11 page and said it has too much text and too little emphasis on the
+numbers, that it should feel like a dashboard that is reused, not a page that is written once, and
+that it should be an app. The owner also asked where the comparison lives, what happens with more
+than five eval runs, what happens when a model judge is added, and for an eval coverage number.
+Sections 13 to 15 stay in force unless this section says otherwise.
+
+### 16.1 Workspace file
+
+`--config FILE` on `dashboard` and `app` names a JSON file so the same view is opened again without
+retyping:
+
+`{"schema": "triana-evals/1", "title": TEXT (optional),
+  "agents": [{"name": TEXT, "suites": [{"name": TEXT, "dir": PATH}]}]}`
+
+- A relative `dir` is resolved against the folder holding the file.
+- The rules of 15.1 apply (non-empty names, unique suite names, a missing directory is exit 2).
+  A file that is missing, is not JSON or does not have this shape: exit 2.
+- `--config` and `--set` may be given together; the `--set` suites come after the file's.
+  Neither given: exit 2. `--title` overrides the file's title.
+
+### 16.2 `app`
+
+`triana-evals app (--config FILE | --set ... ) [--port N] [--no-open] [--title TEXT]`
+
+- Starts a local web server from the standard library only, bound to `127.0.0.1` and nothing else.
+  Default port 8765; `--port 0` lets the system choose. A port in use: exit 2.
+- Prints `triana-evals app: http://127.0.0.1:PORT/` on stdout (flushed), then opens that address in
+  the default browser unless `--no-open`. Runs until interrupted; an interrupt exits 0.
+- Routes, all read-only, `GET` only (any other method: 405):
+  - `/` the app page (the same file `dashboard` writes, without embedded data).
+  - `/api/data` the data object as JSON, built from the directories at the time of the request, so
+    a new eval run shows after a refresh with no rebuild. `Cache-Control: no-store`.
+  - anything else: 404.
+- The server never writes to a suite directory. Bad arguments (16.1) fail before the server starts.
+
+`dashboard` keeps writing one self-contained file. It is the same app with the data embedded (a
+snapshot). The page reads the embedded data when present, otherwise it fetches `/api/data`. The file
+still holds no `http://` or `https://` URL; the fetch uses a relative address.
+
+### 16.3 Coverage
+
+An optional `coverage.json` in a suite directory declares what the suite is meant to cover:
+
+`{"schema": "triana-evals/1", "categories": [{"name": TEXT, "tags": [TAG, ...]}]}`
+
+A category is covered when at least one active task carries one of its tags. Per suite the data
+object gains `coverage`: null when the file is absent, otherwise
+`{"covered": n, "total": n, "categories": [{"name", "tasks": n}]}` in file order, `tasks` counting
+active tasks of every part. A file that is not valid: exit 2 for `dashboard`, and for `app` at
+start. Category names and tags are shown on the page; they are the owner's words, not conversation
+text.
+
+### 16.4 Page: an app shell, numbers first
+
+The page is laid out by the levels of an eval: eval run, task, grader. Numbers lead; each number has
+a label of a few words; there are no explaining paragraphs. Help text sits behind a small "?" on
+the tile it explains.
+
+Fixed frame, the same for every agent:
+
+- Side bar: agent picker (`id="agent-picker"`), suite picker (`id="set-picker"`), and the views:
+  `nav-overview`, `nav-history`, `nav-tasks`, `nav-graders`, `nav-runs`. Panels have ids `overview`,
+  `history`, `tasks`, `graders`, `runs`. One panel shows at a time; the address hash holds agent,
+  suite, view and the compared pair.
+- Top strip (`id="eval-identity"`): what eval this is: suite and suite version, number of tasks by
+  part, kind (`capability eval` when the latest complete eval run's pass rate is below 0.9,
+  otherwise `regression eval`), graders (count of code graders and of model judges), trials per
+  task, and the judge identity when there is one.
+- Pair picker in the top strip (`id="run-a"` before, `id="run-b"` after). It starts on the suite's
+  `default_pair`. It is the only place a comparison is chosen; every view shows before, after and
+  change for that pair. In the app a refresh control (`id="refresh"`) fetches the data again.
+
+Views:
+
+- Overview. `id="verdict"`: tiles for pass rate now (with passed of graded), change against before,
+  noise floor, and the call. `id="changes"`: tiles for tasks broken and fixed, trials with no
+  verdict, pass^k. `id="trust"`: tiles for tasks that can show a change (active tasks that neither
+  always pass nor always fail, of active tasks), held-out tasks, grader agreement with human labels,
+  eval run coverage (graded of planned trials) and category coverage (16.3, "not declared" when
+  null). Section 14 warnings show as a mark on the tile they concern. `id="setup"` replaces these
+  when the suite has no complete eval run.
+- History (`id="history"`): one small chart per metric with eval runs in time order: pass rate with
+  its interval and the noise band, pass^k, trials with no verdict, cost, agent time and judge time;
+  then one line per grader. The baseline is marked. A change of suite version or of judge identity
+  between neighbouring eval runs breaks the line and is labelled. Choosing two points sets the pair.
+  Charts are inline SVG drawn by the page's own script.
+- Tasks: the task by eval run grid (`id="grid"`) with the section 14 filters, plus before and after
+  for the pair on each row and the lists of broken and fixed tasks.
+- Graders: one row per grader: kind (code grader or model judge), before, after, change; then the
+  change by tag. Model judges are listed apart from code graders, with the judge identity,
+  whether it is pinned, and agreement with human labels.
+- Runs: the eval run table (`id="summary"`), per-run graders and reasons for trials with no verdict,
+  and time and cost (`id="time"`). A re-judged eval run is marked as "judge changed", not as an
+  agent change.
+
+Removed from step 11: the `details` element, the `compare` panel and the ids `tab-runs`,
+`tab-compare`, `tab-tasks`, `tab-time`.
+
+Kept: 15.5 wording, the privacy rule, the held-out rule, no network, light and dark themes.
+
+Look: one considered design, not a default template: an instrument-panel feel, dense, with tabular
+numerals for every number. No web fonts (no network), so type comes from fonts already on the
+machine, chosen with a fallback stack.
