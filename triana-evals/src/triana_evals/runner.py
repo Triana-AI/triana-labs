@@ -21,8 +21,10 @@ from triana_evals.formats import (
     Message,
     Model,
     RunManifest,
+    SocketRef,
     Sockets,
     Split,
+    StoredLock,
     Task,
     Transcript,
     TriageBucket,
@@ -34,7 +36,7 @@ from triana_evals.formats import (
     to_data,
 )
 from triana_evals.metrics import RunData
-from triana_evals.sockets import Socket, SocketError, identity, socket_ref
+from triana_evals.sockets import Socket, SocketError, socket_ref
 
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MANIFEST = "manifest.json"
@@ -48,6 +50,11 @@ BUCKETS: Final[tuple[TriageBucket, ...]] = get_args(TriageBucket)
 class RunSockets:
     agent: Socket
     judge: Socket | None
+    judge_lock: StoredLock | None
+    """The stored `--judge-lock`; only ever set together with `judge`."""
+
+    def judge_ref(self) -> SocketRef | None:
+        return None if self.judge is None else socket_ref(self.judge.command, self.judge_lock)
 
 
 @dataclass(frozen=True)
@@ -104,7 +111,7 @@ def start_run(
         git_commit=git_commit(),
         sockets=Sockets(
             agent=socket_ref(sockets.agent.command),
-            judge=socket_ref(sockets.judge.command if sockets.judge else None),
+            judge=sockets.judge_ref(),
             user=None,
         ),
         k=k,
@@ -146,14 +153,15 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
 
 
 def check_same_sockets(manifest: RunManifest, sockets: RunSockets) -> None:
-    """One run is one agent: a resume must use the agent and judge the run started with."""
+    """One run is one agent: a resume must use the agent and judge the run started with. The
+    judge identity covers its lock, so a changed lock or prompt file also counts as different."""
     pairs = (
-        ("agent", manifest.sockets.agent, sockets.agent),
-        ("judge", manifest.sockets.judge, sockets.judge),
+        ("agent", manifest.sockets.agent, socket_ref(sockets.agent.command)),
+        ("judge", manifest.sockets.judge, sockets.judge_ref()),
     )
     for name, stored, given in pairs:
         stored_identity = None if stored is None else stored.identity
-        given_identity = None if given is None else identity(given.command)
+        given_identity = None if given is None else given.identity
         if stored_identity != given_identity:
             raise InputError(
                 f"--{name} identity {given_identity} differs from run "
@@ -206,9 +214,31 @@ def run_trial(
     reply = Message(role="assistant", text=response.reply, tool_calls=response.tool_calls)
     evidence = Evidence(conversation=[*task.conversation, reply], end_state=response.end_state)
     _write_transcript(directory, run_id, task.id, trial, evidence)
+    return grade_trial(
+        run_id,
+        task,
+        trial,
+        evidence,
+        sockets.judge,
+        cost_usd=response.cost_usd,
+        latency_ms=response.latency_ms,
+    )
+
+
+def grade_trial(
+    run_id: str,
+    task: Task,
+    trial: int,
+    evidence: Evidence,
+    judge: Socket | None,
+    *,
+    cost_usd: float | None,
+    latency_ms: float | None,
+) -> TrialRow | ErrorRow:
+    """Grade every check of the task on the evidence. An errored check makes it an error row."""
     results: list[CheckResult] = []
     for check in task.checks:
-        outcome = evaluate(check, evidence, sockets.judge)
+        outcome = evaluate(check, evidence, judge)
         if outcome.result == "error":
             detail = f"check {check.id}: {outcome.reason}"
             return _error_row(run_id, task.id, trial, "check_error", detail)
@@ -221,11 +251,84 @@ def run_trial(
         trial=trial,
         grade="pass" if all(r.result == "pass" for r in results) else "fail",
         checks=results,
-        cost_usd=response.cost_usd,
-        latency_ms=response.latency_ms,
+        cost_usd=cost_usd,
+        latency_ms=latency_ms,
         turns=count_turns(evidence.conversation),
         triage=None,
     )
+
+
+def rejudge_run(
+    set_dir: Path, source_id: str, new_id: str, judge: Socket, judge_lock: StoredLock | None
+) -> Summary:
+    """Grade the saved transcripts of a complete run again with a new judge, as a new run
+    (SPEC section 11). Never calls an agent and never changes the source run."""
+    check_run_id(new_id)
+    directory = run_dir(set_dir, new_id)
+    if directory.exists():
+        raise InputError(f"run {new_id!r} already exists; choose a new --run-id")
+    source = load_run(set_dir, source_id)
+    if source.manifest.status != "complete":
+        raise InputError(f"run {source_id!r} is not complete; only a complete run is re-judged")
+    tasks = store.load_tasks(set_dir)
+    current = store.set_version(tasks)
+    if current != source.manifest.set_version:
+        raise InputError(
+            f"set version is {current}, but run {source_id!r} used {source.manifest.set_version}"
+        )
+    started = store.utc_now()
+    manifest = RunManifest(
+        schema=SCHEMA,
+        run_id=new_id,
+        set_version=source.manifest.set_version,
+        agent_label=source.manifest.agent_label,
+        git_commit=git_commit(),
+        sockets=source.manifest.sockets.model_copy(
+            update={"judge": socket_ref(judge.command, judge_lock)}
+        ),
+        k=source.manifest.k,
+        note=source.manifest.note,
+        task_ids=source.manifest.task_ids,
+        started_at=started,
+        ended_at=None,
+        status="running",
+        rejudged_from=source_id,
+    )
+    directory.mkdir(parents=True)
+    _write_manifest(directory, manifest)
+    by_id = {task.id: task for task in tasks}
+    source_dir = run_dir(set_dir, source_id)
+    source_trials = {(row.task_id, row.trial): row for row in source.trials}
+    last_errors = {(row.task_id, row.trial): row for row in source.errors}
+    for task_id in sorted(manifest.task_ids):
+        for trial in range(manifest.k):
+            key = (task_id, trial)
+            row: TrialRow | ErrorRow
+            if (source_dir / TRANSCRIPTS / f"{task_id}__{trial}.json").is_file():
+                saved = read_transcript(set_dir, source_id, task_id, trial)
+                evidence = Evidence(conversation=saved.messages, end_state=saved.end_state)
+                _write_transcript(directory, new_id, task_id, trial, evidence)
+                old = source_trials.get(key)
+                row = grade_trial(
+                    new_id,
+                    by_id[task_id],
+                    trial,
+                    evidence,
+                    judge,
+                    cost_usd=None if old is None else old.cost_usd,
+                    latency_ms=None if old is None else old.latency_ms,
+                )
+            elif key in last_errors:
+                row = last_errors[key].model_copy(update={"run_id": new_id})
+            else:
+                row = _error_row(
+                    new_id, task_id, trial, "no_transcript", "the source run saved no transcript"
+                )
+            _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
+    _write_manifest(
+        directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
+    )
+    return summarize(new_id, directory)
 
 
 def _error_row(run_id: str, task_id: str, trial: int, reason: str, detail: str) -> ErrorRow:

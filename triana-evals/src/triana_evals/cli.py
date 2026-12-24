@@ -25,6 +25,7 @@ from triana_evals.formats import (
     Label,
     NoiseFloorEntry,
     Split,
+    StoredLock,
     Trace,
     describe_validation_error,
     file_json,
@@ -34,7 +35,7 @@ from triana_evals.formats import (
     to_data,
 )
 from triana_evals.metrics import RunData
-from triana_evals.sockets import Socket
+from triana_evals.sockets import Socket, read_judge_lock, socket_ref
 
 
 @dataclass
@@ -69,6 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_metrics_commands(commands)
     add_trace_commands(commands)
     add_review_commands(commands)
+    add_rejudge_command(commands)
     return parser
 
 
@@ -83,6 +85,33 @@ def set_options() -> argparse.ArgumentParser:
     options = argparse.ArgumentParser(add_help=False, parents=[json_option()])
     options.add_argument("--set", type=Path, required=True, help="eval set directory")
     return options
+
+
+def judge_lock_option() -> argparse.ArgumentParser:
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument(
+        "--judge-lock",
+        type=Path,
+        metavar="FILE",
+        help="judge lock file: provider, model, model version, prompt file and settings",
+    )
+    return options
+
+
+def judge_lock(args: argparse.Namespace) -> StoredLock | None:
+    """The stored lock of `--judge-lock`, validated before anything is written."""
+    if args.judge_lock is None:
+        return None
+    if args.judge is None:
+        raise InputError("--judge-lock needs --judge")
+    return read_judge_lock(args.judge_lock)
+
+
+def check_socket_options(args: argparse.Namespace) -> None:
+    if args.timeout <= 0:
+        raise InputError("--timeout must be greater than 0")
+    if args.retries < 0:
+        raise InputError("--retries must not be negative")
 
 
 def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -244,7 +273,9 @@ def run_tasks_graduate(args: argparse.Namespace) -> Output:
 
 
 def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    run = commands.add_parser("run", parents=[set_options()], help="run the task set")
+    run = commands.add_parser(
+        "run", parents=[set_options(), judge_lock_option()], help="run the task set"
+    )
     run.add_argument("--agent", required=True, help="agent socket command")
     run.add_argument("--judge", help="judge socket command")
     run.add_argument("--k", type=int, help="trials per task")
@@ -259,13 +290,11 @@ def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser
 
 
 def run_run(args: argparse.Namespace) -> Output:
-    if args.timeout <= 0:
-        raise InputError("--timeout must be greater than 0")
-    if args.retries < 0:
-        raise InputError("--retries must not be negative")
+    check_socket_options(args)
     sockets = runner.RunSockets(
         agent=Socket(args.agent, args.timeout, args.retries),
         judge=None if args.judge is None else Socket(args.judge, args.timeout, args.retries),
+        judge_lock=judge_lock(args),
     )
     if args.resume is not None:
         summary = runner.resume_run(args.set, args.resume, sockets)
@@ -310,6 +339,11 @@ def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentP
         action="store_true",
         help="store the absolute mean paired difference as the set version's noise floor",
     )
+    diff.add_argument(
+        "--allow-judge-mismatch",
+        action="store_true",
+        help="compare runs graded by different judges anyway (never with --save-noise-floor)",
+    )
     diff.set_defaults(handler=run_diff)
 
 
@@ -321,12 +355,13 @@ def task_splits(set_dir: Path) -> dict[str, Split]:
 def run_metrics(args: argparse.Namespace) -> Output:
     run = runner.load_run(args.set, args.run_id)
     report = metrics.run_report(run, task_splits(args.set))
-    return Output(data=report, text=render_metrics(report))
+    return Output(data=report, text=render_metrics(report, run.manifest.rejudged_from))
 
 
 def run_diff(args: argparse.Namespace) -> Output:
     a = runner.load_run(args.set, args.run_a)
     b = runner.load_run(args.set, args.run_b)
+    check_same_judge(a, b, allow_mismatch=args.allow_judge_mismatch, saving=args.save_noise_floor)
     stored = store.load_noise_floor(args.set).entries.get(b.manifest.set_version)
     report = metrics.diff_report(
         a, b, task_splits(args.set), None if stored is None else stored.value
@@ -334,6 +369,26 @@ def run_diff(args: argparse.Namespace) -> Output:
     if args.save_noise_floor:
         report["noise_floor_saved"] = save_noise_floor(args.set, a, b, report["paired"]["mean"])
     return Output(data=report, text=render_diff(report))
+
+
+def check_same_judge(a: RunData, b: RunData, *, allow_mismatch: bool, saving: bool) -> None:
+    """Two judges do not measure the same thing: refuse unless allowed, and never store a noise
+    floor across judges."""
+    id_a = metrics.judge_identity(a.manifest) or "none"
+    id_b = metrics.judge_identity(b.manifest) or "none"
+    if id_a == id_b:
+        return
+    judges = (
+        f"run {a.manifest.run_id!r} has judge {id_a}, run {b.manifest.run_id!r} has judge {id_b}"
+    )
+    if saving:
+        raise InputError(f"--save-noise-floor needs both runs graded by the same judge; {judges}")
+    if not allow_mismatch:
+        raise InputError(
+            f"the two runs were graded by different judges ({judges}); grade one run's "
+            "transcripts again with `rejudge` so both use the same judge, or pass "
+            "--allow-judge-mismatch to compare anyway"
+        )
 
 
 def save_noise_floor(
@@ -386,7 +441,9 @@ def add_trace_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     imp.set_defaults(handler=run_import)
 
     grade = commands.add_parser(
-        "grade-traces", parents=options, help="apply conversation checks to traces"
+        "grade-traces",
+        parents=[*options, judge_lock_option()],
+        help="apply conversation checks to traces",
     )
     grade.add_argument("--traces", type=Path, required=True, help="traces directory")
     grade.add_argument("--checks", type=Path, required=True, help="JSON file: a list of checks")
@@ -435,10 +492,12 @@ def read_checks_file(path: Path) -> list[Check]:
 
 
 def run_grade_traces(args: argparse.Namespace) -> Output:
+    lock = judge_lock(args)
     checks = read_checks_file(args.checks)
     traces = store.load_traces(args.traces)
     judge = None if args.judge is None else Socket(args.judge, JUDGE_TIMEOUT, 0)
     report, error_reasons = grade_traces(traces, checks, judge)
+    report["judge"] = None if args.judge is None else to_data(socket_ref(args.judge, lock))
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         store.write_atomic(args.out, file_json(report))
@@ -618,6 +677,43 @@ def run_triage(args: argparse.Namespace) -> Output:
     return Output(data={"triaged": to_data(row)}, text=f"triaged {target}: {bucket}")
 
 
+# ------------------------------------------------------------ rejudge
+
+
+def add_rejudge_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    rejudge = commands.add_parser(
+        "rejudge",
+        parents=[set_options(), judge_lock_option()],
+        help="grade a complete run's saved transcripts again with a new judge, as a new run",
+    )
+    rejudge.add_argument("run_id", help="the complete run to grade again")
+    rejudge.add_argument("--run-id", dest="new_run_id", required=True, help="id of the new run")
+    rejudge.add_argument("--judge", required=True, help="judge socket command")
+    rejudge.add_argument("--timeout", type=float, default=120.0, help="seconds per judge call")
+    rejudge.add_argument("--retries", type=int, default=0, help="retries per failed judge call")
+    rejudge.set_defaults(handler=run_rejudge)
+
+
+def run_rejudge(args: argparse.Namespace) -> Output:
+    check_socket_options(args)
+    lock = judge_lock(args)
+    judge = Socket(args.judge, args.timeout, args.retries)
+    summary = runner.rejudge_run(args.set, args.run_id, args.new_run_id, judge, lock)
+    data = {
+        "run_id": summary.run_id,
+        "rejudged_from": args.run_id,
+        "graded": summary.graded,
+        "passed": summary.passed,
+        "failed": summary.failed,
+        "errors": summary.errors,
+    }
+    text = (
+        f"run {summary.run_id} (rejudged from {args.run_id}): {summary.graded} graded "
+        f"({summary.passed} passed, {summary.failed} failed), {summary.errors} error(s)"
+    )
+    return Output(data=data, text=text)
+
+
 # ------------------------------------------------------------ text rendering
 
 
@@ -677,12 +773,14 @@ def render_guardrails(guard: dict[str, Any], graded: int) -> str:
     return f"  guardrails: {cost}; {latency}; {turns}"
 
 
-def render_metrics(report: dict[str, Any]) -> str:
+def render_metrics(report: dict[str, Any], rejudged_from: str | None) -> str:
     header = (
         f"run {report['run_id']}: agent {report['agent_label']}, "
         f"set version {report['set_version']}, k {report['k']}, status {report['status']}"
     )
     lines = [header]
+    if rejudged_from is not None:
+        lines.append(f"rejudged from {rejudged_from}: same transcripts, graded by a new judge")
     if report["status"] != "complete":
         lines.append("warning: this run is incomplete; the numbers cover only finished trials")
     lines += render_block("overall", report["overall"], per_task=True)

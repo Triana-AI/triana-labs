@@ -228,9 +228,33 @@ class JudgeResponse(SocketResponse):
     reason: str | None = None
 
 
+class JudgeLockFile(Model):
+    """A `--judge-lock` file (SPEC section 11). `prompt_file` is relative to the lock's folder."""
+
+    schema_: Schema = Field(alias="schema")
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    model_version: str = Field(min_length=1)
+    prompt_file: str = Field(min_length=1)
+    settings: dict[str, Any]
+    upgrade_policy: str | None = None
+
+
+class StoredLock(Model):
+    """The lock as kept in a socket reference: the prompt's hash instead of its path."""
+
+    provider: str
+    model: str
+    model_version: str
+    prompt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    settings: dict[str, Any]
+    upgrade_policy: str | None
+
+
 class SocketRef(Model):
     command: str
     identity: str = Field(pattern=r"^[0-9a-f]{12}$")
+    lock: StoredLock | None = None
 
 
 class Sockets(Model):
@@ -252,6 +276,7 @@ class RunManifest(Model):
     started_at: str
     ended_at: str | None
     status: Literal["running", "complete"]
+    rejudged_from: str | None = None
 
 
 class ChangelogLine(Model):
@@ -307,6 +332,7 @@ class GradedFile(Model):
     traces: NonNegativeInt
     checks: list[GradedCheck]
     overall: GradedOverall
+    judge: SocketRef | None = None
 
 
 M = TypeVar("M", bound=Model)

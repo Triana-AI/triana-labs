@@ -8,15 +8,22 @@ import os
 import signal
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 from pydantic import ValidationError
 
 from triana_evals.formats import (
+    InputError,
+    JudgeLockFile,
     SocketRef,
     SocketResponse,
+    StoredLock,
     compact_json,
     describe_validation_error,
+    parse_model,
+    read_json_object,
+    to_data,
 )
 
 FailureReason = Literal["socket_exit", "socket_timeout", "socket_bad_json", "socket_bad_shape"]
@@ -34,13 +41,33 @@ class SocketError(Exception):
         self.detail = detail
 
 
-def identity(command: str) -> str:
-    """The first 12 hex characters of the SHA-256 of the command string."""
-    return hashlib.sha256(command.encode("utf-8")).hexdigest()[:12]
+def identity(command: str, lock: StoredLock | None = None) -> str:
+    """The first 12 hex characters of the SHA-256 of the command string, followed, when the
+    judge is locked, by one newline and the canonical JSON of the stored lock (SPEC section 11)."""
+    text = command if lock is None else f"{command}\n{compact_json(to_data(lock))}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def socket_ref(command: str | None) -> SocketRef | None:
-    return None if command is None else SocketRef(command=command, identity=identity(command))
+def socket_ref(command: str, lock: StoredLock | None = None) -> SocketRef:
+    return SocketRef(command=command, identity=identity(command, lock), lock=lock)
+
+
+def read_judge_lock(path: Path) -> StoredLock:
+    """Validate a `--judge-lock` file and hash its prompt file, read next to the lock file."""
+    lock = parse_model(JudgeLockFile, read_json_object(path), str(path))
+    prompt = path.parent / lock.prompt_file
+    try:
+        prompt_bytes = prompt.read_bytes()
+    except OSError as exc:
+        raise InputError(f"{path}: cannot read prompt_file {prompt}: {exc}") from exc
+    return StoredLock(
+        provider=lock.provider,
+        model=lock.model,
+        model_version=lock.model_version,
+        prompt_sha256=hashlib.sha256(prompt_bytes).hexdigest(),
+        settings=lock.settings,
+        upgrade_policy=lock.upgrade_policy,
+    )
 
 
 @dataclass(frozen=True)

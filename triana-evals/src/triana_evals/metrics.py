@@ -242,14 +242,19 @@ def triage_counts(trials: Iterable[TrialRow], task_ids: set[str]) -> dict[str, i
     return counts
 
 
+def judge_identity(manifest: RunManifest) -> str | None:
+    """The run's judge identity, or None for a run without a judge."""
+    return None if manifest.sockets.judge is None else manifest.sockets.judge.identity
+
+
 def warnings(a: RunManifest, b: RunManifest) -> list[str]:
     codes = []
     if a.set_version != b.set_version:
         codes.append("set_version_differs")
-    judge_a = None if a.sockets.judge is None else a.sockets.judge.identity
-    judge_b = None if b.sockets.judge is None else b.sockets.judge.identity
-    if judge_a != judge_b:
+    if judge_identity(a) != judge_identity(b):
         codes.append("judge_differs")
+    if any(m.sockets.judge is not None and m.sockets.judge.lock is None for m in (a, b)):
+        codes.append("judge_unpinned")
     if a.k != b.k:
         codes.append("k_differs")
     if a.status == "running" or b.status == "running":
