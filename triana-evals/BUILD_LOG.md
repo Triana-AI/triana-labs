@@ -368,3 +368,38 @@ Known gaps:
   evidence of a small floor.
 - Replayed real turns do not carry the command outputs the original agent had.
 - The 50 human labels are not collected yet, so the judge is still unmeasured against a person.
+
+## Step 9: dashboard, time split, check time limit, install script (24 Dec 2026)
+
+Why: the owner asked for a tool that is reasonably usable by any coding agent, one page to see the
+results, a view of what takes the time, and a proper fix for the check that hung.
+
+Built (SPEC section 13):
+
+- `dashboard --set [NAME=]DIR ... --out FILE`: one HTML file, no network, data embedded once as JSON.
+  Sections: summary, runs (pass rate, interval, noise floor), time, task-by-run grid. Never holds
+  conversation text; never names a held-out task.
+- `judge_latency_ms` on each trial row; `metrics` prints a time line; the dashboard shows agent time,
+  judge time, wall time and the five slowest tasks.
+- Pattern checks run in a child process under a time limit (default 5 seconds, `--check-timeout`).
+  A time-out is a check error. After any check error the remaining checks of the trial still run.
+- `install.sh`: installs with `uv`, else `pipx`, else `pip`.
+
+Roles: Sonnet wrote the tests (67 new, two older key sets updated), Opus wrote the code, the
+verifier ran the gate and the real-data checks and changed neither.
+
+Verified by the verifier:
+
+- Gate: ruff, format and mypy clean; 746 of 746 tests pass on Python 3.11.7 and on Python 3.13.14.
+- Dashboard built from six real sets (26 runs): 99 KB, 0 web links, data matches the saved runs.
+- The pattern `(a+)+$` on thirty `a` then `b` with a 2 second limit: `grade-traces` returned in 2.2
+  seconds, that check counted as 1 error (`check_timeout`), the next check was still graded.
+- A 50-task set built from real conversations (kept outside this repository), one trial per task,
+  run twice: 18 of 44 and 19 of 43 graded trials passed, 6 and 7 errors, noise floor 0.111.
+
+Known gaps:
+
+- The time limit reads the child process with `select`, so it does not work on Windows.
+- Runs made before this step have no judge time.
+- The summary table is wider than a normal page and scrolls sideways.
+- `install.sh` was checked for syntax and content but not run on a clean machine.

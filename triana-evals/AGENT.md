@@ -241,3 +241,15 @@ triana-evals tasks health --set ./set
 - The tool does not repeat judge calls or measure judge noise. Re-judge the same run twice with the
   same judge and `diff` the two to see it.
 - No parallel trials. A half-written last line in `trials.jsonl` is not repaired.
+
+## Seeing the results on one page
+
+`triana-evals dashboard --set NAME=DIR [--set NAME=DIR ...] --out report.html` writes one HTML file
+that opens from disk. It shows each run's pass rate with its interval and the noise floor, the agent
+time against the judge time, the slowest tasks, and one cell per task per run. It holds no
+conversation text and never names a held-out task, so it is safe to open while tuning. Give several
+`--set` values to compare sets side by side, for example one per coding agent.
+
+A pattern check that runs longer than 5 seconds is counted as an error (unknown), never as a pass or
+a fail. Change the limit with `--check-timeout SECONDS` on `run`, `rejudge` and `grade-traces`. If a
+check times out, rewrite the pattern; do not raise the limit to hide it.

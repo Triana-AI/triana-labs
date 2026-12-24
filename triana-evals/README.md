@@ -22,6 +22,18 @@ your judge are shell commands that read one JSON object on stdin and print one o
 | `tasks from-trace` | Build a task from an imported trace, cut just before the reply you want to test |
 | `label-queue`, `label`, `agree` | Write a blind sheet of judge decisions for a person to grade, record the grades, and measure how often each check agrees with them; labels made before a check was reworded are reported as stale |
 | `show`, `triage` | Read failed trials (held-out ones withheld) and file each under a cause |
+| `dashboard` | Write one HTML page for one or more sets: runs, pass rates with intervals, noise floor, where the time went, task-by-run grid; no network, no conversation text |
+
+## Install
+
+```sh
+./install.sh
+```
+
+Run it from anywhere; it installs the `triana-evals` command from the folder it sits in, with
+`uv tool install` when `uv` is found, else `pipx install`, else `python3 -m pip install --user`.
+It needs Python 3.11 or newer and never uses `sudo`. Check the install with `triana-evals --help`;
+the guide for a coding agent is `AGENT.md`.
 
 ## Try it
 
