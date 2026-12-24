@@ -817,3 +817,98 @@ The privacy rule of 13.1 covers the new fields: no check question, no reason tex
 - `high_error_rate` needs errors strictly above 10% of graded plus errors.
 - `checks` groups by `check_id` across tasks and lists only checks that ran. `error_reasons` counts
   every error row of the run, held-out tasks included.
+
+## 15. Agent-first dashboard, baseline run and eval wording (step 11)
+
+Why: the owner opened the tabbed page and could not read it. It is organised around the tool's own
+words and shows every set at once. A person who opens it for the first time has one question: "I
+changed my agent; did the change help?" The page now starts from the agent and answers that
+question first. The owner's eval notes use the words evaluation suite, eval run, trial and grader;
+the page uses those words. Sections 13 and 14 stay in force unless this section says otherwise.
+
+### 15.1 Agents
+
+- A `dashboard --set` value is `DIR`, `NAME=DIR` or `AGENT/NAME=DIR`. The part before the first `=`
+  is split at its first `/`: the left side is the agent name, the right side the display name. Both
+  are stripped of surrounding spaces. An empty agent name or an empty display name: exit 2.
+- With no agent part, the agent name is the display name (one agent holding one suite).
+- Display names must still be unique across the whole command (exit 2 otherwise).
+- Every set in the data object gains `"agent": NAME`. The data object gains
+  `"agents": [{"name", "sets": [display names]}]`, agents in first-seen order, sets in command order.
+
+### 15.2 Baseline run
+
+`triana-evals baseline --set DIR [RUN_ID] [--clear] [--json]`
+
+- With `RUN_ID`: marks that run as the set's baseline. The run must exist and have status
+  `complete`, otherwise exit 2. Writes `baseline.json` in the set directory:
+  `{"schema": "triana-evals/1", "run_id": ID, "marked_at": ISO_TIME}`. Replaces an earlier mark.
+  Text output: `baseline: ID`.
+- With `--clear`: removes the mark (no error when there is none). Text: `baseline: none`.
+  `RUN_ID` together with `--clear`: exit 2.
+- With neither: prints the current mark, `baseline: ID` or `baseline: none`.
+- `--json` prints `{"schema", "run_id": ID or null, "marked_at": TIME or null}`.
+
+### 15.3 Data added to the data object
+
+Per set:
+
+- `baseline_run_id`: the marked run id, or null when there is no mark or the marked run is no longer
+  a complete run of the set.
+- `default_pair`: `{"run_a", "run_b"}` or null. `run_b` is the latest complete run. `run_a` is the
+  baseline run when there is one and it is not `run_b`; otherwise the complete run just before
+  `run_b`. Null when the set has fewer than two complete runs, and null when the baseline run is the
+  latest complete run (nothing has been run since the baseline).
+- `health_counts`: `{"always_pass": n, "always_fail": n, "half_pass": n, "stale": n}`, counted over
+  every active task, held-out tasks included, from the same code as `tasks health`.
+- `agreement`: null when the set has no labels for the latest complete run; otherwise
+  `{"run_id", "labelled": n, "agree": n, "stale": n}` summed over checks, from the same code as
+  `agree --run` (stale labels are not in `labelled` or `agree`).
+
+Per run:
+
+- `held_out_graded`: number of graded trials of tasks whose current split is `held_out`.
+
+The privacy rule and the held-out rule cover the new fields.
+
+### 15.4 Page layout
+
+One page, top to bottom. An agent picker (`id="agent-picker"`) at the top left chooses the agent;
+every section below shows that agent only. When the agent has more than one suite, the suite picker
+(`id="set-picker"`) sits beside it. The chosen agent and suite follow the address hash and survive a
+reload.
+
+1. `id="verdict"`: "Did the change help?" for the suite's `default_pair`: the call in words (Better,
+   Worse, Cannot tell, Not enough data), one sentence giving the difference, its interval and the
+   noise floor, and the two runs with their labels and dates. With no `default_pair` it says what is
+   missing (no eval run yet, one eval run only, nothing run since the baseline).
+2. `id="changes"`: tasks that went from pass to fail and from fail to pass, then the change by tag
+   and by grader. Held-out tasks are counted, never named.
+3. `id="trust"`: "Can you trust this number?": tasks in the suite by part, `health_counts`, whether
+   the held-out part was run (`held_out_graded` of `run_b`), `agreement`, trials with no verdict,
+   and the section 14 warnings in plain sentences.
+4. `id="details"`: closed by default. Holds the section 14 tabs (Runs, Compare, Tasks, Time) with
+   their ids unchanged. The Overview tab and its `overview` panel are removed; `id="summary"` moves
+   inside `details`.
+5. `id="setup"`: shown in place of 1 to 3 when the chosen suite has no complete run: the short list
+   of steps to a first eval run (add tasks, run, run again for the noise floor, mark a baseline).
+
+### 15.5 Wording
+
+The page text and the `--help` text use the eval notes' words. Command names, option names, file
+names and JSON keys do not change.
+
+| Tool word | Page and help word |
+| --- | --- |
+| set | evaluation suite (suite) |
+| set version | suite version |
+| run | eval run |
+| check | grader |
+| judge check | model judge |
+| error row | trial with no verdict |
+| tune split | everyday part |
+| held_out split | held-out part |
+| regression split | regression eval |
+
+The visible page text never uses the words "set version", "check" or "split" for these things. The
+data object keeps its keys.
