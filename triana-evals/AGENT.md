@@ -39,6 +39,7 @@ Response: `{reply, tool_calls, cost_usd, latency_ms, end_state}`. Only `reply` i
 
 ```python
 """Agent socket: read one request on stdin, print one response on stdout."""
+
 import json
 import sys
 
@@ -103,25 +104,44 @@ things.
 - **Fix the settings:** temperature 0 and a seed where the model accepts them, a fixed output limit.
 - **Use a different model family from the agent under test** when you can. Judges tend to favour
   answers from their own family.
-- Write a `judge.lock.json` beside the wrapper: provider, model id, model version, upgrade policy,
-  SHA-256 of the prompt file, settings, and the date.
 
-**Put the judge's version into the command.** The tool's judge identity is a hash of the command
-string only. It cannot see the model or the prompt behind the command. So name them in the command:
+**Write a lock file and pass it with `--judge-lock`.** The lock file names what the judge is:
 
-```sh
---judge "python3 judge.py --judge-id <provider>:<model-and-version>:<first 8 of prompt hash>"
+```json
+{
+  "schema": "triana-evals/1",
+  "provider": "<provider>",
+  "model": "<model id>",
+  "model_version": "<dated version>",
+  "prompt_file": "judge_prompt.txt",
+  "settings": {"max_completion_tokens": 600},
+  "upgrade_policy": "no auto-upgrade"
+}
 ```
 
-The wrapper can ignore that argument. When the model, the prompt or a setting changes, change the
-id. Then `diff` prints `warning: judge_differs` and `run --resume` refuses to mix the two judges.
+```sh
+--judge "python3 judge.py judge.lock.json" --judge-lock judge.lock.json
+```
+
+- The tool hashes the prompt file itself and stores the lock in the run. The judge identity covers
+  the command, the model, the version, the prompt file's bytes and the settings. Change any of them
+  and the identity changes.
+- Make the wrapper read the model, the settings and the prompt from the same lock file, so the lock
+  and the real call cannot drift apart.
+- Make the wrapper compare the model version the provider reports with the lock, and exit non-zero
+  when they differ. A silent upgrade then becomes a loud error and not a quiet change in scores.
+- A judge without a lock still runs, but `diff` marks the comparison `judge_unpinned`.
 
 **When the judge changes for any reason** (you edited the prompt, the provider retired the version):
 
-1. Do not compare a run graded by the old judge with a run graded by the new one. Run the baseline
-   again with the new judge, then compare.
-2. Save a new noise floor from two runs that both used the new judge.
-3. Measure the new judge against the human labels again with `agree` before you trust it.
+1. `diff` refuses to compare a run graded by the old judge with a run graded by the new one.
+2. Do not run the agent again. Grade the old run's saved transcripts with the new judge:
+   `triana-evals rejudge <old-run> --run-id <old-run>-j2 --judge "$JUDGE" --judge-lock judge.lock.json`
+   Then compare the re-judged runs with each other.
+3. Save a new noise floor from two runs that both carry the new judge.
+4. Measure the new judge against the human labels again with `agree` before you trust it.
+5. `--allow-judge-mismatch` exists for looking, not for reporting. Never report a difference
+   measured across two judges.
 
 **Measure the judge before you trust it:**
 
@@ -169,7 +189,9 @@ triana-evals tasks health --set ./set
 ## 8. Limits of this version
 
 - Replay only: one agent reply per task. There is no simulated user.
-- Judge identity is the hash of the command string and nothing else.
-- `diff` across two judges warns but still prints a verdict. `--save-noise-floor` does not check that
-  both runs used the same judge. Check both yourself.
+- The tool trusts the lock file. It cannot check that the wrapper really calls the model the lock
+  names; the wrapper must check that itself.
+- A re-judged run counts as one more run in `tasks health`, beside the run it came from.
+- The tool does not repeat judge calls or measure judge noise. Re-judge the same run twice with the
+  same judge and `diff` the two to see it.
 - No parallel trials. A half-written last line in `trials.jsonl` is not repaired.

@@ -259,3 +259,61 @@ What the tests showed about the tool:
 
 Model spend for all of step 6: 0.90 USD of a 2 USD limit. Raw runs, wrappers and private traces
 stay outside this repository.
+
+## Step 7: judge lock, refusal across judges, rejudge (24 Dec 2026)
+
+Why: the owner asked what happens to old comparisons when the judge model changes, and decided the
+judge must be a pinned API model, never the coding agent.
+
+Built (SPEC section 11):
+
+- `--judge-lock FILE` on `run`, `run --resume`, `grade-traces`, `rejudge`. The lock names provider,
+  model, model version, prompt file, settings and upgrade policy. The tool hashes the prompt file and
+  folds the lock into the judge identity.
+- `diff` exits 2 when two runs were graded by different judges; `--allow-judge-mismatch` overrides;
+  `--save-noise-floor` never saves across judges. New warning `judge_unpinned`.
+- `rejudge RUN --run-id NEW --judge CMD`: grades a finished run's saved transcripts again and writes
+  a new run. No agent call.
+- `AGENT.md`: the working guide for a coding agent.
+
+Roles: Sonnet wrote the tests (116 new), Opus wrote the code (`src/` only), the verifier ran the gate
+and the real-data checks and changed neither.
+
+Verified by the verifier:
+
+- Gate: ruff, format and mypy clean; 483 of 483 tests pass on Python 3.11.7 and on Python 3.13.14.
+- Real data, saved runs of the guarded help agent (agent C), no agent calls, 7 rejudge passes:
+
+| Comparison on the same saved replies | Judge verdicts that differ |
+|---|---|
+| Pinned small model, two passes | 1 of 72 |
+| Old unpinned judge wrapper vs pinned small model (same model, same prompt text) | 3 of 72 |
+| Pinned small model vs pinned mid-size model, three runs | 6 of 200 |
+
+- `diff` between an original run and its re-judged copy: exit 2, both judge identities named.
+- `--save-noise-floor` across two judges: exit 2, also with the override flag.
+- The source run directory is byte-identical before and after `rejudge`.
+- The planted fault reads alike under both judges: -0.190 (-0.400 to 0.019) and -0.167 (-0.374 to
+  0.041). Both intervals include zero.
+
+What this showed about evals: on this sample a change of judge model moved about as many verdicts
+as running the same pinned judge twice. Pinning removes silent change; it does not remove judge
+noise. The samples are small, so this is a direction, not a size.
+
+Found and redone: the noise floor was stored per set version only, so saving the floor for one judge
+replaced the other judge's floor. Corrected test-first (SPEC, last subsection): the floor is keyed
+by set version and judge identity. After the fix: 499 of 499 tests pass on Python 3.11.7 and on
+Python 3.13.14; on the real runs each judge kept its own floor (0.021 and 0.000), and runs graded
+by the old unpinned judge read `unknown`.
+
+Known gaps:
+
+- The tool trusts the lock file. Only the wrapper can check that the provider really answered with
+  the locked model version (the verifier's wrapper does; it exits non-zero on a mismatch).
+- The upgrade policy of the two judge deployments was not checked.
+- No command repeats judge calls or reports judge noise; it was measured here by re-judging twice.
+- A re-judged run counts as one more run in `tasks health`.
+- The judge is still not measured against human labels.
+
+Model spend for step 7: 0.14 USD (total 1.04 of a 2 USD limit; the mid-size model's price was not
+known and was counted at a deliberately high guess).

@@ -15,7 +15,8 @@ your judge are shell commands that read one JSON object on stdin and print one o
 | `tasks split / health / graduate` | Hold tasks out, flag always-pass / always-fail / flaky tasks, move settled tasks to the regression split |
 | `run`, `run --resume` | Run each task k times through the agent command; save one row per trial; errors are never counted as pass or fail |
 | `metrics` | Pass rate with numerator and denominator, pass@k, pass^k, interval, cost, latency, turns |
-| `diff A B` | Paired difference, flips, noise-floor verdict, failures by triage bucket |
+| `diff A B` | Paired difference, flips, noise-floor verdict, failures by triage bucket; refuses runs graded by different judges |
+| `rejudge` | Grade a finished run's saved transcripts again with a new judge, without calling the agent |
 | `import` | Turn an export into trace files, scrubbing emails and phone numbers first |
 | `grade-traces` | Apply checks to imported traces without calling an agent |
 | `label`, `agree` | Record human grades and measure how often each check agrees with them |
@@ -36,5 +37,7 @@ uv run triana-evals metrics v1-a --set ./myset
 uv run ruff check . && uv run ruff format --check . && uv run mypy src && uv run pytest -q
 uv run --python 3.13 pytest -q
 ```
+
+Pin the judge with `--judge-lock FILE` (provider, model, version, prompt file, settings); see `AGENT.md` section 5.
 
 Real traces, model outputs and credentials never go in this repository.
