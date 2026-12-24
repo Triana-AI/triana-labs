@@ -428,3 +428,77 @@ fields that hold one.
 - A split or graduate changes task files, so the set version changes and earlier runs no longer
   count for `health` or the noise floor. This is intended: scores are tied to the exact set.
 - A judge response without `reason` is valid; the stored reason is the empty string.
+
+## 11. Judge pinning, refusal and re-judge (step 7)
+
+Why: the judge is the measuring instrument. A judge identity that only hashes the command string
+cannot see a new model or a new prompt behind the same command, and two runs graded by different
+judges do not measure the same thing. This section overrides earlier text where they differ.
+
+### Judge lock
+
+- `run`, `run --resume`, `grade-traces` and `rejudge` accept `--judge-lock FILE`. Giving
+  `--judge-lock` without `--judge` exits 2.
+- The lock file is a JSON object: `{schema, provider, model, model_version, prompt_file, settings,
+  upgrade_policy}`. `provider`, `model`, `model_version` and `prompt_file` are non-empty strings.
+  `settings` is an object (may be empty). `upgrade_policy` is a string or null and may be absent.
+  Unknown fields are rejected. A missing, malformed or wrong-schema lock file exits 2.
+- `prompt_file` is a path relative to the directory of the lock file. The tool reads that file and
+  computes the SHA-256 of its bytes. A missing prompt file exits 2.
+- The **stored lock** is `{provider, model, model_version, prompt_sha256, settings,
+  upgrade_policy}`, where `prompt_sha256` is the full 64 hex characters and `upgrade_policy` is null
+  when absent. The path of the prompt file is not stored.
+- A socket reference is now `{command, identity, lock}`. `lock` is the stored lock, or null when no
+  lock was given. It is always null for the agent. A manifest written before this section, with no
+  `lock` key, still loads and reads as `lock: null`.
+- Judge identity with a lock: build one string from the command string, then one `\n`, then the
+  canonical JSON of the stored lock (the same canonical form the set version uses: sorted keys, no
+  whitespace). The identity is the first 12 hex characters of the SHA-256 of that whole string.
+  Without a lock it is unchanged: the hash of the command string.
+- `settings` is required in the lock file; a lock file without it exits 2.
+- So the identity changes when the command, the model, the model version, the prompt file's bytes,
+  the settings or the upgrade policy change. `run --resume` already exits 2 on a different judge
+  identity; that now covers a changed lock or a changed prompt file.
+- `grade-traces --json` (and its `--out` file) gains a top-level key `judge`: null when no judge was
+  given, else the socket reference `{command, identity, lock}`.
+
+### `diff` refuses to compare across judges
+
+- When the two runs' judge identities differ (a judge in one run and none in the other also
+  counts), `diff A B` exits 2. The message on standard error names both identities (`none` for no
+  judge) and mentions `rejudge` and `--allow-judge-mismatch`.
+- `diff A B --allow-judge-mismatch` compares as before and keeps the warning `judge_differs`.
+- `diff A B --save-noise-floor` exits 2 when the judge identities differ, also with
+  `--allow-judge-mismatch`. Nothing is stored.
+- New warning `judge_unpinned`: at least one of the two runs has a judge whose `lock` is null. A run
+  with no judge at all does not cause it.
+
+### `rejudge`
+
+`rejudge RUN_ID --run-id NEW_ID --judge CMD [--judge-lock FILE] [--timeout S] [--retries N]`
+grades the saved transcripts of a finished run again and writes the result as a new run. It never
+calls an agent socket.
+
+- Exit 2 when: the source run does not exist; its status is not `complete`; the current set version
+  differs from the source manifest's; `NEW_ID` is not a valid run id or already exists; `--run-id`
+  or `--judge` is missing.
+- For every task id in the source manifest, in id order, and every trial from 0 to `k - 1`:
+  - If the source run has a transcript for it: every check of the task (as stored in the set now) is
+    evaluated on the transcript's messages and `end_state`, with the new judge. The result is a
+    trial row, or an error row with reason `check_error`, by the same rules as `run`. `cost_usd` and
+    `latency_ms` are copied from the source trial row when the source has one, else null. `turns` is
+    counted from the transcript. `triage` is null. The transcript is copied into the new run with
+    `run_id` set to `NEW_ID`.
+  - If the source run has no transcript for it: the source's last error row for that (task, trial)
+    is copied with `run_id` set to `NEW_ID`. If the source has no error row either, an error row
+    with reason `no_transcript` is written.
+- The new manifest copies `set_version`, `agent_label`, `k`, `note`, `task_ids` and `sockets.agent`
+  from the source. `sockets.judge` is the new judge. `git_commit` is the current commit.
+  `started_at` and `ended_at` are the time of the re-judge. `status` is `complete`.
+- The run manifest gains `rejudged_from`: the source run id for a re-judged run, null otherwise. A
+  manifest without the key still loads and reads as null.
+- The source run is not changed in any way.
+- Output: a short summary. With `--json`: `{run_id, rejudged_from, graded, passed, failed, errors}`.
+- The text output of `metrics` for a re-judged run contains `rejudged from <RUN_ID>`.
+- A re-judged run is an ordinary run for `metrics`, `diff`, `show`, `triage`, `label`, `agree` and
+  `tasks health`.

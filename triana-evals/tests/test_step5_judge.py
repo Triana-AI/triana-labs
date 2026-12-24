@@ -153,6 +153,7 @@ def test_manifest_records_judge_identity(tmp_path: Path, set_dir: Path, work: Pa
     assert manifest["sockets"]["judge"] == {
         "command": cmd,
         "identity": hashlib.sha256(cmd.encode("utf-8")).hexdigest()[:12],
+        "lock": None,
     }
     assert manifest["sockets"]["agent"]["command"] == agent_command(agent)
     assert manifest["sockets"]["user"] is None

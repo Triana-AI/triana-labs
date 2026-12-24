@@ -134,6 +134,7 @@ def test_successful_run_manifest_trials_transcripts(
         "started_at",
         "ended_at",
         "status",
+        "rejudged_from",
     }
     assert m["schema"] == SCHEMA
     assert m["run_id"] == "r1"
@@ -147,8 +148,10 @@ def test_successful_run_manifest_trials_transcripts(
     assert m["sockets"]["agent"] == {
         "command": cmd,
         "identity": hashlib.sha256(cmd.encode("utf-8")).hexdigest()[:12],
+        "lock": None,
     }
     assert m["sockets"]["judge"] is None
+    assert m["rejudged_from"] is None
     assert m["sockets"]["user"] is None
     assert m["git_commit"] is None or isinstance(m["git_commit"], str)
     assert TS.match(m["started_at"])
