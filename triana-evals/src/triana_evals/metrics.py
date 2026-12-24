@@ -247,6 +247,12 @@ def judge_identity(manifest: RunManifest) -> str | None:
     return None if manifest.sockets.judge is None else manifest.sockets.judge.identity
 
 
+def noise_floor_key(manifest: RunManifest) -> str:
+    """The `noise_floor.json` key for a run: its set version, plus its judge identity if any."""
+    identity = judge_identity(manifest)
+    return manifest.set_version if identity is None else f"{manifest.set_version}:{identity}"
+
+
 def warnings(a: RunManifest, b: RunManifest) -> list[str]:
     codes = []
     if a.set_version != b.set_version:
@@ -278,7 +284,8 @@ def diff_report(
     splits: Mapping[str, Split],
     stored_floor: float | None,
 ) -> dict[str, Any]:
-    """`diff A B --json`. `stored_floor` is the stored noise floor for B's set version, if any."""
+    """`diff A B --json`. `stored_floor` is the stored noise floor for B's set version and the judge
+    the runs share, if any."""
     graded_a, graded_b = graded_task_ids(a), graded_task_ids(b)
     shared = sorted(graded_a & graded_b)
     shared_set = set(shared)

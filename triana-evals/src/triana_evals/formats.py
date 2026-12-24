@@ -297,7 +297,8 @@ class NoiseFloorEntry(Model):
 
 
 class NoiseFloorFile(Model):
-    """`noise_floor.json`: one entry per set version."""
+    """`noise_floor.json`: one entry per set version and judge identity (bare set version when
+    the runs have no judge)."""
 
     schema_: Schema = Field(alias="schema")
     entries: dict[str, NoiseFloorEntry]

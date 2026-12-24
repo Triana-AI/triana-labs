@@ -241,11 +241,12 @@ def load_noise_floor(set_dir: Path) -> NoiseFloorFile:
     return parse_model(NoiseFloorFile, read_json_object(path), str(path))
 
 
-def save_noise_floor(set_dir: Path, version: str, entry: NoiseFloorEntry) -> bool:
-    """Store the floor for a set version, replacing any older one. Returns whether it replaced."""
+def save_noise_floor(set_dir: Path, key: str, entry: NoiseFloorEntry) -> bool:
+    """Store the floor under its key, replacing only an entry with the same key. Returns whether
+    it replaced."""
     floors = load_noise_floor(set_dir)
-    replaced = version in floors.entries
-    entries = {**floors.entries, version: entry}
+    replaced = key in floors.entries
+    entries = {**floors.entries, key: entry}
     updated = NoiseFloorFile(schema=SCHEMA, entries=entries)
     set_dir.mkdir(parents=True, exist_ok=True)
     write_atomic(set_dir / NOISE_FLOOR, file_json(to_data(updated)))

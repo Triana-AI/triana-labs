@@ -362,7 +362,11 @@ def run_diff(args: argparse.Namespace) -> Output:
     a = runner.load_run(args.set, args.run_a)
     b = runner.load_run(args.set, args.run_b)
     check_same_judge(a, b, allow_mismatch=args.allow_judge_mismatch, saving=args.save_noise_floor)
-    stored = store.load_noise_floor(args.set).entries.get(b.manifest.set_version)
+    stored = (
+        store.load_noise_floor(args.set).entries.get(metrics.noise_floor_key(b.manifest))
+        if metrics.judge_identity(a.manifest) == metrics.judge_identity(b.manifest)
+        else None
+    )
     report = metrics.diff_report(
         a, b, task_splits(args.set), None if stored is None else stored.value
     )
@@ -410,7 +414,7 @@ def save_noise_floor(
     entry = NoiseFloorEntry(
         value=value, run_a=a.manifest.run_id, run_b=b.manifest.run_id, time=store.utc_now()
     )
-    replaced = store.save_noise_floor(set_dir, a.manifest.set_version, entry)
+    replaced = store.save_noise_floor(set_dir, metrics.noise_floor_key(a.manifest), entry)
     return {"value": value, "replaced": replaced}
 
 
