@@ -35,6 +35,12 @@ from step12_support import (
     interrupt,
 )
 
+
+def held_runs(ids: list[str]) -> list[Any]:
+    """Runs for a suite with a held-out task: one count per task t1..t4, then the held-out one."""
+    return [(i, [2, 1, 2, 0, 2], "complete") for i in ids]
+
+
 # ------------------------------------------------------------ 16.1 workspace file
 
 
@@ -249,7 +255,7 @@ def test_page_is_served_without_embedded_data(tmp_path: Path) -> None:
 
 
 def test_api_data_matches_the_dashboard_object_and_is_not_cached(tmp_path: Path) -> None:
-    one = mk(tmp_path, "one", same_runs(["a1", "a2"]), held=True)
+    one = mk(tmp_path, "one", held_runs(["a1", "a2"]), held=True)
     shown = dashboard("--set", f"ag/One={one}", "--out", tmp_path / "d.html", "--json")
     assert shown.returncode == 0, shown.stderr
     with App("--set", f"ag/One={one}") as app:
@@ -299,7 +305,7 @@ def test_data_is_live_without_restarting(tmp_path: Path) -> None:
 
 
 def test_serving_writes_nothing_to_the_suite(tmp_path: Path) -> None:
-    one = mk(tmp_path, "one", same_runs(["a1", "a2"]), held=True)
+    one = mk(tmp_path, "one", held_runs(["a1", "a2"]), held=True)
     cfg = config_file(tmp_path / "ws.json", [agent_entry("a", S=one)])
     files_before = snapshot(one)
     cfg_before = cfg.read_bytes()

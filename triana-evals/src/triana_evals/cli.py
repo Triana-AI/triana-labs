@@ -13,7 +13,7 @@ from typing import Any, Final, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
-from triana_evals import dashboard, labelling, metrics, reports, runner, scrub, store
+from triana_evals import app, dashboard, labelling, metrics, reports, runner, scrub, store
 from triana_evals.adapters import chat_jsonl, tau2
 from triana_evals.checks import DEFAULT_CHECK_TIMEOUT, Evidence, PatternMatcher, evaluate
 from triana_evals.formats import (
@@ -74,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_rejudge_command(commands)
     add_dashboard_command(commands)
     add_baseline_command(commands)
+    add_app_command(commands)
     return parser
 
 
@@ -834,22 +835,53 @@ def run_rejudge(args: argparse.Namespace) -> Output:
 # ------------------------------------------------------------ dashboard
 
 
-def add_dashboard_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    page = commands.add_parser(
-        "dashboard", parents=[json_option()], help="write one self-contained HTML results page"
+def suite_options() -> argparse.ArgumentParser:
+    """The suites of `dashboard` and `app`: a workspace file, `--set` values, or both."""
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument(
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help="workspace file naming the agents and their suites; --set suites come after it",
     )
-    page.add_argument(
+    options.add_argument(
         "--set",
         dest="sets",
         action="append",
-        required=True,
         metavar="[[AGENT/]NAME=]DIR",
         help="suite directory, optionally with an agent and a display name; may be repeated",
     )
+    options.add_argument(
+        "--title", help=f"page title (default: the file's title, else {dashboard.DEFAULT_TITLE!r})"
+    )
+    return options
+
+
+def add_dashboard_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    page = commands.add_parser(
+        "dashboard",
+        parents=[json_option(), suite_options()],
+        help="write the dashboard app with its data embedded, as one self-contained HTML file",
+    )
     page.add_argument("--out", type=Path, required=True, help="the HTML file to write")
-    page.add_argument("--title", default=dashboard.DEFAULT_TITLE)
     page.add_argument("--force", action="store_true", help="replace an existing --out file")
     page.set_defaults(handler=run_dashboard)
+
+
+def add_app_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    serve = commands.add_parser(
+        "app",
+        parents=[suite_options()],
+        help="serve the dashboard app on 127.0.0.1 with live data from the suite directories",
+    )
+    serve.add_argument(
+        "--port",
+        type=int,
+        default=app.DEFAULT_PORT,
+        help=f"port to listen on; 0 lets the system choose (default {app.DEFAULT_PORT})",
+    )
+    serve.add_argument("--no-open", action="store_true", help="do not open a browser")
+    serve.set_defaults(handler=run_app, json=False)
 
 
 def add_baseline_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -887,15 +919,26 @@ def run_baseline(args: argparse.Namespace) -> Output:
     return Output(data=data, text=f"baseline: {'none' if mark is None else mark.run_id}")
 
 
+def chosen_suites(args: argparse.Namespace) -> tuple[str, list[dashboard.SetSource]]:
+    file_title, sources = dashboard.resolve_sources(args.config, args.sets)
+    return args.title or file_title or dashboard.DEFAULT_TITLE, sources
+
+
 def run_dashboard(args: argparse.Namespace) -> Output:
-    sources = dashboard.parse_sources(args.sets)
+    title, sources = chosen_suites(args)
     if args.out.exists() and not args.force:
         raise InputError(f"{args.out} already exists; pass --force to replace it")
-    data = dashboard.build_data(sources, args.title)
+    data = dashboard.build_data(sources, title)
     dashboard.write_page(args.out, data)
     runs = sum(len(entry["runs"]) for entry in data["sets"])
     text = f"wrote dashboard for {len(sources)} set(s), {runs} run(s) to {args.out}"
     return Output(data=data, text=text)
+
+
+def run_app(args: argparse.Namespace) -> Output:
+    title, sources = chosen_suites(args)
+    app.serve(sources, title, args.port, open_browser=not args.no_open)
+    return Output(data={}, text="triana-evals app: stopped")
 
 
 # ------------------------------------------------------------ text rendering

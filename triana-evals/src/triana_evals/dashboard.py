@@ -18,7 +18,16 @@ from pathlib import Path
 from typing import Any, Final
 
 from triana_evals import metrics, reports, runner, store
-from triana_evals.formats import SCHEMA, InputError, Split, Task
+from triana_evals.formats import (
+    SCHEMA,
+    CoverageFile,
+    InputError,
+    Split,
+    Task,
+    WorkspaceFile,
+    parse_model,
+    read_json_object,
+)
 from triana_evals.metrics import RunData
 
 DEFAULT_TITLE: Final = "triana-evals dashboard"
@@ -26,6 +35,7 @@ GRID_SPLITS: Final = ("tune", "regression")
 FLIP_KINDS: Final = ("pass_to_fail", "fail_to_pass")
 AGREE_KEYS: Final = ("labelled", "agree", "stale")
 HEALTH_FLAGS: Final = ("always_pass", "always_fail", "half_pass", "never_run")
+COVERAGE_FILE: Final = "coverage.json"
 
 
 @dataclass(frozen=True)
@@ -57,7 +67,39 @@ def parse_source(text: str) -> SetSource:
 
 def parse_sources(values: list[str]) -> list[SetSource]:
     """Every `--set` value, checked before anything is read: unique names, existing folders."""
-    sources = [parse_source(value) for value in values]
+    return checked_sources([parse_source(value) for value in values])
+
+
+def workspace_sources(path: Path) -> tuple[str | None, list[SetSource]]:
+    """The title and suites of a `--config` file (SPEC section 16.1), names stripped, each
+    relative `dir` resolved against the folder holding the file. Not yet checked for clashes."""
+    workspace = parse_model(WorkspaceFile, read_json_object(path), str(path))
+    sources: list[SetSource] = []
+    for entry in workspace.agents:
+        agent = entry.name.strip()
+        if not agent:
+            raise InputError(f"{path}: an agent name is empty")
+        for suite in entry.suites:
+            name = suite.name.strip()
+            if not name:
+                raise InputError(f"{path}: agent {agent!r} has a suite with an empty name")
+            sources.append(SetSource(name, path.parent / suite.dir, agent))
+    return workspace.title, sources
+
+
+def resolve_sources(
+    config: Path | None, values: list[str] | None
+) -> tuple[str | None, list[SetSource]]:
+    """The workspace file's suites, then the `--set` suites, checked together. Returns the
+    file's title (None without a file or without a title)."""
+    if config is None and not values:
+        raise InputError("give --config FILE or at least one --set")
+    title, sources = (None, []) if config is None else workspace_sources(config)
+    sources += [parse_source(value) for value in values or []]
+    return title, checked_sources(sources)
+
+
+def checked_sources(sources: list[SetSource]) -> list[SetSource]:
     names = [source.name for source in sources]
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
@@ -129,6 +171,7 @@ def set_data(source: SetSource) -> dict[str, Any]:
         "agreement": agreement(source.directory, runs),
         "set_version": store.set_version(tasks),
         "tasks": task_counts(tasks),
+        "coverage": coverage(source.directory, tasks),
         "noise_floor": [
             {
                 "key": key,
@@ -148,6 +191,25 @@ def set_data(source: SetSource) -> dict[str, Any]:
             "health": {task_id: health[task_id] for task_id in grid_ids},
             "tags": {t.id: list(t.tags) for t in tasks if t.id in in_grid},
         },
+    }
+
+
+def coverage(set_dir: Path, tasks: list[Task]) -> dict[str, Any] | None:
+    """SPEC section 16.3: per declared category, the active tasks (every part) carrying one of
+    its tags. None when the suite has no coverage file."""
+    path = set_dir / COVERAGE_FILE
+    if not path.exists():
+        return None
+    declared = parse_model(CoverageFile, read_json_object(path), str(path))
+    active = [set(task.tags) for task in tasks if task.status == "active"]
+    categories = [
+        {"name": c.name, "tasks": sum(1 for tags in active if tags & set(c.tags))}
+        for c in declared.categories
+    ]
+    return {
+        "covered": sum(1 for c in categories if c["tasks"]),
+        "total": len(categories),
+        "categories": categories,
     }
 
 
@@ -345,9 +407,11 @@ def embedded_json(data: dict[str, Any]) -> str:
     return text.replace("<", "\\u003c").replace("/", "\\/")
 
 
-def page(data: dict[str, Any]) -> str:
+def page(data: dict[str, Any] | None) -> str:
+    """The app page. With data it is a snapshot that reads its embedded data; without, the
+    data element is empty and the page fetches `api/data` (SPEC section 16.2)."""
     template = resources.files("triana_evals").joinpath("dashboard.html").read_text("utf-8")
-    return template.replace("@@DATA@@", embedded_json(data))
+    return template.replace("@@DATA@@", "" if data is None else embedded_json(data))
 
 
 def write_page(path: Path, data: dict[str, Any]) -> None:

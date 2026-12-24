@@ -3,520 +3,537 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>triana-evals dashboard</title>
 <style>
+/* ------------------------------------------------------------------ tokens */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff; --panel: #f5f6f8; --raised: #ffffff; --text: #1c2024; --muted: #5b646e;
-  --line: #d9dee4; --focus: #2b62b8; --accent: #2b62b8; --accent-soft: rgba(43, 98, 184, 0.12);
-  --pass: #2e8a4f; --fail: #c4422c; --unknown: #868c94;
-  --pass-soft: rgba(46, 138, 79, 0.12); --fail-soft: rgba(196, 66, 44, 0.10);
-  --band: rgba(43, 98, 184, 0.16); --floor: #b3541e; --floor-soft: rgba(179, 84, 30, 0.12);
-  --agent: #2b62b8; --judge: #8a5cc2; --mark: #1c2024;
-  --hatch: repeating-linear-gradient(45deg, var(--unknown) 0 3px, transparent 3px 6px);
-  --warn: #9a6a00; --warn-soft: rgba(196, 140, 0, 0.10);
+  --font-num: "DIN Alternate", "Bahnschrift", "D-DIN", "DIN 2014", "Barlow Semi Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif;
+  --font-ui: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Noto Sans", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --page: #efeeea; --side: #e6e5e0; --surface: #fcfcfa; --raised: #ffffff; --sunk: #f4f3ef;
+  --ink: #1b1c1e; --ink-2: #55575c; --ink-3: #85878c;
+  --line: #dcdad3; --line-2: #c9c7bf; --grid: #ebe9e3; --axis: #c2c0b8;
+  --accent: #3d55d9; --accent-ink: #2f45c0; --accent-soft: rgba(61, 85, 217, 0.12); --accent-wash: rgba(61, 85, 217, 0.07);
+  --series-2: #e76a1f;
+  --good: #15803d; --good-ink: #0f6b31; --good-soft: rgba(21, 128, 61, 0.13); --good-cell: #b9dfc4;
+  --bad: #c8361f; --bad-ink: #a92a16; --bad-soft: rgba(200, 54, 31, 0.12); --bad-cell: #f1c3b8;
+  --mid-cell: #e9e1c9; --none-cell: #e4e2dc;
+  --warn: #b07700; --warn-soft: rgba(214, 150, 0, 0.16);
+  --band: rgba(27, 28, 30, 0.075); --band-strong: rgba(27, 28, 30, 0.12); --focus: #3d55d9;
+  --shadow: 0 1px 0 rgba(27, 28, 30, 0.04);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171b; --panel: #1c2026; --raised: #222730; --text: #e3e6ea; --muted: #9aa3ad;
-    --line: #353b44; --focus: #7fb0f0; --accent: #7fb0f0; --accent-soft: rgba(127, 176, 240, 0.14);
-    --pass: #4fb176; --fail: #e0664e; --unknown: #8f959d;
-    --pass-soft: rgba(79, 177, 118, 0.14); --fail-soft: rgba(224, 102, 78, 0.13);
-    --band: rgba(127, 176, 240, 0.38); --floor: #f0955a; --floor-soft: rgba(240, 149, 90, 0.14);
-    --agent: #6aa5e6; --judge: #b896e8; --mark: #e3e6ea;
-    --warn: #e2b54a; --warn-soft: rgba(226, 181, 74, 0.10);
+    --page: #0e0f11; --side: #121316; --surface: #17181b; --raised: #1c1e22; --sunk: #141518;
+    --ink: #e9e7e2; --ink-2: #a5a39d; --ink-3: #75746f;
+    --line: #2a2c31; --line-2: #383a40; --grid: #24262a; --axis: #3d3f45;
+    --accent: #6f84f5; --accent-ink: #9eabff; --accent-soft: rgba(111, 132, 245, 0.18); --accent-wash: rgba(111, 132, 245, 0.09);
+    --series-2: #e2732f;
+    --good: #3fbf6a; --good-ink: #5fd486; --good-soft: rgba(63, 191, 106, 0.16); --good-cell: #1f4a2d;
+    --bad: #f06a52; --bad-ink: #ff8a75; --bad-soft: rgba(240, 106, 82, 0.15); --bad-cell: #5a2620;
+    --mid-cell: #463f2a; --none-cell: #26282c;
+    --warn: #e7b443; --warn-soft: rgba(231, 180, 67, 0.16);
+    --band: rgba(233, 231, 226, 0.08); --band-strong: rgba(233, 231, 226, 0.14); --focus: #9eabff;
+    --shadow: none;
   }
 }
+
+/* ------------------------------------------------------------------ base */
 * { box-sizing: border-box; }
-html, body { max-width: 100%; }
+html, body { height: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 500 13px/1.45 var(--font-ui);
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
-main { max-width: 980px; margin: 0 auto; padding: 18px 20px 56px; min-width: 0; }
-h1 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
-h2 { font-size: 18px; margin: 0 0 10px; }
-h3 { font-size: 15px; margin: 18px 0 6px; }
-p { margin: 4px 0 10px; }
-.muted, .note { color: var(--muted); }
-.note { max-width: 78ch; font-size: 13px; }
-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
-button, select, input { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+button, select, input { font: inherit; color: inherit; font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+code, .mono { font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* header and pickers */
-.top { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; }
-.pickers { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
-.picker { display: flex; gap: 8px; align-items: center; min-width: 0; }
-.picker[hidden] { display: none; }
-.picker label { font-weight: 600; font-size: 14px; }
-.titlebox { text-align: right; min-width: 0; }
-.titlebox .note { margin: 0; font-size: 12px; }
-select, input[type="search"] {
-  background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
-  max-width: 100%; min-width: 0;
+/* ------------------------------------------------------------------ shell */
+.shell { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: 100vh; }
+.side {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  background: var(--side); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; padding: 14px 12px 12px; gap: 14px;
 }
-.picker select { font-size: 15px; font-weight: 600; padding: 6px 10px; max-width: 60vw; }
-.lede { margin: 14px 0 0; color: var(--muted); max-width: 78ch; }
-
-/* sections */
-.block { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); min-width: 0; }
-.block[hidden] { display: none; }
-.block:first-of-type { border-top: 0; }
-
-/* verdict */
-.word { font-size: 46px; font-weight: 750; line-height: 1.05; letter-spacing: -0.01em; margin: 2px 0 10px; }
-.word.better { color: var(--pass); }
-.word.worse { color: var(--fail); }
-.word.cannot_tell, .word.unknown { color: var(--text); }
-.why { font-size: 17px; max-width: 70ch; margin: 0 0 8px; }
-.why2 { max-width: 70ch; margin: 0 0 12px; }
-.pair { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 14px 0 0; font-size: 14px; }
-.pair dt { color: var(--muted); font-weight: 600; }
-.pair dd { margin: 0; overflow-wrap: anywhere; }
-.badge {
-  display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; margin-left: 4px;
-  border: 1px solid var(--line); color: var(--muted); white-space: nowrap; vertical-align: 1px;
+.brand { display: flex; align-items: center; gap: 8px; padding: 2px 4px 0; }
+.brand .glyph { width: 18px; height: 18px; flex: none; }
+.brand b { font: 700 12px/1 var(--font-ui); letter-spacing: 0.06em; text-transform: uppercase; }
+.brand-title { margin: -8px 4px 0 30px; color: var(--ink-3); font-size: 11.5px; overflow-wrap: anywhere; }
+.field { display: grid; gap: 4px; }
+.field > span, .eyebrow {
+  font: 600 10px/1.2 var(--font-ui); letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-3);
 }
-.badge.base { border-color: var(--accent); color: var(--accent); }
-
-/* lists of facts */
-ul.facts { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; max-width: 78ch; }
-ul.facts li { padding-left: 14px; position: relative; }
-ul.facts li::before { content: ""; position: absolute; left: 0; top: 0.65em; width: 6px; height: 6px; border-radius: 3px; background: var(--muted); }
-ul.warnings { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; max-width: 78ch; }
-ul.warnings li {
-  border-left: 3px solid var(--warn); background: var(--warn-soft); padding: 7px 10px; border-radius: 0 6px 6px 0;
-  overflow-wrap: anywhere;
+.field[hidden] { display: none; }
+select {
+  appearance: none; -webkit-appearance: none; width: 100%; min-width: 0;
+  background: var(--raised) no-repeat right 8px center / 8px 5px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-size: 4px 4px, 4px 4px; background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%;
+  border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 26px 6px 9px; font-weight: 600; font-size: 12.5px;
+  text-overflow: ellipsis;
 }
-ol.steps { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 12px; max-width: 78ch; }
-ol.steps pre {
-  margin: 6px 0 0; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
-  overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+select:hover { border-color: var(--ink-3); }
+nav.views { display: grid; gap: 2px; margin-top: 4px; }
+nav.views button {
+  display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px;
+  border: 0; background: transparent; text-align: left; padding: 7px 8px; border-radius: 6px;
+  font-weight: 600; color: var(--ink-2); cursor: pointer;
 }
+nav.views button svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6; }
+nav.views button kbd { font: 500 10px var(--font-mono); color: var(--ink-3); }
+nav.views button:hover { background: var(--accent-wash); color: var(--ink); }
+nav.views button[aria-current="page"] { background: var(--raised); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent), 0 0 0 1px var(--line); }
+nav.views button[aria-current="page"] svg { stroke: var(--accent); }
+.side-foot { margin-top: auto; display: grid; gap: 6px; color: var(--ink-3); font-size: 11px; padding: 0 4px; }
+.source { display: flex; align-items: center; gap: 6px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.dot.live { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
 
-/* flips */
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; }
-.count { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
-.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
-.chips code { border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; background: var(--panel); }
-
-/* tables */
-.scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
-.scroll.fit { width: fit-content; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-tbody tr:last-child td { border-bottom: 0; }
-th { font-weight: 600; color: var(--muted); font-size: 12px; white-space: nowrap; background: var(--panel); }
-td.num, th.num { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
-td.nowrap, td.nowrap code, td.nowrap .linkish { white-space: nowrap; overflow-wrap: normal; }
-th.sortable { padding: 0; }
-th.sortable button {
-  border: 0; background: none; padding: 6px 8px; width: 100%; text-align: inherit; cursor: pointer;
-  font-weight: 600; color: var(--muted); font-size: 12px; white-space: nowrap;
+.main { min-width: 0; display: flex; flex-direction: column; }
+.strip {
+  position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--page) 88%, transparent);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line); padding: 10px 20px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; justify-content: space-between;
 }
-th.sortable button:hover { color: var(--text); }
-th[aria-sort] button { color: var(--text); }
-.sort-mark { display: inline-block; width: 1em; text-align: center; }
-tr.pickable { cursor: pointer; }
-tr.pickable:hover td { background: var(--accent-soft); }
-tr.chosen td { background: var(--accent-soft); }
-tr.chosen td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-.linkish {
-  border: 0; background: none; padding: 0; cursor: pointer; text-align: left; color: var(--text);
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; text-decoration: underline;
-  text-decoration-color: var(--line); text-underline-offset: 3px; overflow-wrap: anywhere;
+.identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; min-width: 0; }
+.identity .suite { font: 700 15px/1.2 var(--font-ui); overflow-wrap: anywhere; }
+.idf { display: inline-flex; align-items: baseline; gap: 5px; color: var(--ink-2); white-space: nowrap; }
+.idf b { font: 700 14px/1 var(--font-num); color: var(--ink); letter-spacing: 0.01em; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: var(--raised); font-size: 11px; font-weight: 600; color: var(--ink-2); white-space: nowrap;
 }
-.tag {
-  display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 9px; margin: 1px 2px 1px 0;
-  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+.chip.accent { border-color: transparent; background: var(--accent-soft); color: var(--accent-ink); }
+.chip.warnc { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
+.chip.judge { border-style: dashed; }
+.pairbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pairbar label { display: flex; align-items: center; gap: 6px; }
+.pairbar label > span { font: 600 10px/1 var(--font-ui); letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-3); }
+.pairbar select { width: auto; max-width: 240px; }
+.pairbar .arrow { color: var(--ink-3); font-family: var(--font-num); font-size: 15px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-2); background: var(--raised);
+  border-radius: 6px; padding: 5px 10px; font-weight: 600; font-size: 12px; cursor: pointer;
 }
-.flag {
-  display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; margin: 1px 2px 1px 0;
-  background: var(--panel); border: 1px solid var(--muted); white-space: nowrap; font-weight: 600;
+.btn:hover { border-color: var(--ink-3); }
+.btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+.btn.busy svg { animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.btn.icon { padding: 5px 7px; }
+
+.content { padding: 18px 20px 48px; min-width: 0; }
+.content.stale { opacity: 0.55; transition: opacity 0.15s; }
+.view { min-width: 0; }
+.view-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 12px; flex-wrap: wrap; }
+.view-head h1 { margin: 0; font: 700 18px/1.2 var(--font-ui); letter-spacing: -0.005em; }
+.view-head .meta { color: var(--ink-3); font-size: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* ------------------------------------------------------------------ groups and tiles */
+.group { margin: 0 0 22px; }
+.group-head { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; }
+.group-head h2 { margin: 0; font: 600 10.5px/1 var(--font-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
+.group-head .rule { flex: 1; height: 1px; background: var(--line); }
+.group-head .meta { color: var(--ink-3); font-size: 11.5px; }
+.tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tiles.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1180px) { .tiles.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 980px) { .tiles.four, .tiles.five { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile {
+  position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px 12px 11px; min-width: 0; display: flex; flex-direction: column; gap: 4px; box-shadow: var(--shadow);
 }
-.up { color: var(--pass); font-weight: 600; }
-.down { color: var(--fail); font-weight: 600; }
-
-/* details and tabs */
-details.more { margin-top: 32px; border: 1px solid var(--line); border-radius: 10px; padding: 0 16px; }
-details.more > summary { cursor: pointer; padding: 14px 0; font-weight: 600; font-size: 16px; }
-details.more[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 8px; }
-details.more > .inner { padding-bottom: 16px; min-width: 0; }
-.tabs {
-  display: flex; gap: 2px; margin: 18px 0 0; border-bottom: 1px solid var(--line);
-  overflow-x: auto; scrollbar-width: thin;
+.tile.tone-good { box-shadow: inset 0 3px 0 var(--good); }
+.tile.tone-bad { box-shadow: inset 0 3px 0 var(--bad); }
+.tile.tone-accent { box-shadow: inset 0 3px 0 var(--accent); }
+.t-head { display: flex; align-items: center; gap: 6px; min-height: 16px; }
+.t-label { font: 600 10.5px/1.2 var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-label.raw { text-transform: none; letter-spacing: 0.02em; }
+.t-head .marks { margin-left: auto; display: flex; gap: 4px; flex: none; }
+.help, .warn {
+  width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; padding: 0;
+  font: 700 10px/1 var(--font-ui); cursor: help; border: 1px solid var(--line-2); background: transparent; color: var(--ink-3);
 }
-.tabs button {
-  border: 0; background: none; padding: 9px 14px 8px; cursor: pointer; color: var(--muted);
-  border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; font-weight: 600;
+.help:hover, .help:focus-visible { color: var(--ink); border-color: var(--ink-3); }
+.warn { border: 0; background: var(--warn-soft); color: var(--warn); }
+.t-value { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.num { font-family: var(--font-num); font-weight: 700; letter-spacing: 0.005em; font-variant-numeric: tabular-nums; }
+.t-value .num { font-size: 34px; line-height: 1; }
+.t-value .num.word { font-family: var(--font-ui); font-size: 22px; line-height: 1.15; letter-spacing: -0.01em; }
+.t-value .unit { font: 600 14px/1 var(--font-num); color: var(--ink-2); }
+.t-value .of { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.t-value .of b { font: 700 13px/1 var(--font-num); color: var(--ink); }
+.t-value .num.none { color: var(--ink-3); }
+.t-sub { color: var(--ink-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-pair { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--ink-2); margin-top: auto; padding-top: 4px; border-top: 1px dashed var(--line); white-space: nowrap; overflow: hidden; }
+.t-pair .num { font-size: 13px; }
+.t-pair .b { color: var(--ink-3); }
+.t-pair .to { color: var(--ink-3); }
+.delta { font: 700 12px/1 var(--font-num); padding: 2px 5px; border-radius: 4px; background: var(--sunk); color: var(--ink-2); }
+.delta.good { background: var(--good-soft); color: var(--good-ink); }
+.delta.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.t-value .num.good { color: var(--good-ink); }
+.t-value .num.bad { color: var(--bad-ink); }
+.scale { display: block; width: 100%; height: 30px; margin-top: 2px; }
+.dots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+.dots i { width: 9px; height: 9px; border-radius: 2px; background: var(--none-cell); }
+.dots i.on { background: var(--accent); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; align-items: center; }
+.idchip { font: 500 11px/1 var(--font-mono); padding: 3px 6px; border-radius: 4px; background: var(--sunk); border: 1px solid var(--line); color: var(--ink-2); }
+.idchip.bad { border-color: transparent; background: var(--bad-soft); color: var(--bad-ink); }
+.idchip.good { border-color: transparent; background: var(--good-soft); color: var(--good-ink); }
+.more { font-size: 11.5px; color: var(--accent-ink); background: none; border: 0; cursor: pointer; padding: 2px 4px; font-weight: 600; }
+.flips { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.flips .eyebrow { display: block; margin-bottom: 2px; }
+
+/* ------------------------------------------------------------------ empty and setup */
+.empty {
+  border: 1px dashed var(--line-2); border-radius: 8px; padding: 22px; text-align: center; color: var(--ink-3);
+  background: var(--sunk);
 }
-.tabs button:hover { color: var(--text); }
-.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
-[role="tabpanel"] { padding-top: 6px; min-width: 0; }
-[role="tabpanel"][hidden] { display: none; }
-[role="tabpanel"]:focus { outline: none; }
+.empty b { display: block; color: var(--ink); font-size: 14px; margin-bottom: 2px; }
+.empty code { color: var(--ink-2); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); counter-reset: step; }
+.steps li { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 6px; counter-increment: step; }
+.steps li::before { content: counter(step); font: 700 11px/1 var(--font-num); color: var(--ink-3); }
+.steps li.done { box-shadow: inset 0 3px 0 var(--good); }
+.steps li.next { box-shadow: inset 0 3px 0 var(--accent); }
+.steps .state { display: flex; align-items: baseline; gap: 6px; }
+.steps .state .num { font-size: 24px; line-height: 1; }
+.steps .what { font-weight: 700; }
+.steps code { color: var(--ink-2); overflow-wrap: anywhere; }
 
-/* rate bar */
-.track {
-  position: relative; width: 150px; height: 14px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 3px;
+/* ------------------------------------------------------------------ cards and charts */
+.cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 6px; min-width: 0; box-shadow: var(--shadow); }
+.card.wide { grid-column: 1 / -1; }
+.card-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.card-head .t-label { flex: none; }
+.card-head .now { margin-left: auto; display: flex; align-items: baseline; gap: 6px; }
+.card-head .now .num { font-size: 20px; line-height: 1; }
+.card-head .now .unit { font: 600 11px/1 var(--font-num); color: var(--ink-2); }
+.chart { display: block; width: 100%; overflow: visible; }
+.chart text { font: 500 10px var(--font-ui); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.chart .tick { font-family: var(--font-num); font-weight: 700; font-size: 10px; }
+.chart .grid { stroke: var(--grid); stroke-width: 1; }
+.chart .axis { stroke: var(--axis); stroke-width: 1; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .ival { fill: var(--accent-soft); }
+.chart .noise { fill: var(--band); }
+.chart .noise-edge { stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 6 4; opacity: 0.6; }
+.chart .brk { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .brk-label { fill: var(--ink-2); font-weight: 600; font-size: 9.5px; }
+.chart .pt { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.chart .pt.open { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.chart .pt.rejudged { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+.chart .ring { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.chart .pair-label { fill: var(--ink); font-weight: 700; font-size: 9.5px; letter-spacing: 0.06em; }
+.chart .base-label { fill: var(--accent-ink); font-weight: 700; font-size: 9.5px; letter-spacing: 0.06em; }
+.chart .base-line { stroke: var(--accent); stroke-width: 1; opacity: 0.5; }
+.chart .xlab { font-family: var(--font-mono); font-size: 9.5px; }
+.chart .cross { stroke: var(--ink-2); stroke-width: 1; }
+.chart .hit { fill: transparent; cursor: crosshair; }
+.chart:focus-visible { outline-offset: 0; }
+.chart .pick-ring { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 2 2; }
+.chart.empty-chart text { font-size: 11px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink-3); font-size: 11px; align-items: center; margin: 0 0 10px; }
+.legend i { display: inline-block; vertical-align: middle; margin-right: 5px; }
+.legend .k-line { width: 14px; height: 2px; background: var(--accent); border-radius: 1px; }
+.legend .k-band { width: 14px; height: 9px; background: var(--accent-soft); }
+.legend .k-noise { width: 14px; height: 9px; background: var(--band); border-top: 1.5px dashed var(--ink-3); border-bottom: 1.5px dashed var(--ink-3); }
+.legend .k-brk { width: 1px; height: 11px; border-left: 1px dashed var(--ink-3); }
+.legend .k-open { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--accent); }
+.legend .k-agent { width: 10px; height: 10px; border-radius: 2px; background: var(--accent); }
+.legend .k-judge { width: 10px; height: 10px; border-radius: 2px; background: var(--series-2); }
+.picking { display: inline-flex; gap: 6px; align-items: center; }
+
+/* ------------------------------------------------------------------ tables */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; min-width: 0; box-shadow: var(--shadow); }
+.panel + .panel, .panel + .group, .group + .panel { margin-top: 14px; }
+.panel-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.panel-head h3 { margin: 0; font: 600 10.5px/1 var(--font-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
+.panel-head .meta { color: var(--ink-3); font-size: 11.5px; }
+.panel-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.scroll { overflow: auto; max-width: 100%; }
+.scroll.tall { max-height: calc(100vh - 260px); }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12.5px; }
+th, td { padding: 6px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+thead th {
+  position: sticky; top: 0; z-index: 2; background: var(--surface);
+  font: 600 10px/1.2 var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
 }
-.track .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--band); border-right: 2px solid var(--accent); }
-.track .floor { position: absolute; top: -3px; bottom: -3px; border: 2px dashed var(--floor); border-radius: 2px; }
-.track .iv { position: absolute; top: 5px; height: 2px; background: var(--mark); }
-.track .iv::before, .track .iv::after { content: ""; position: absolute; top: -4px; height: 10px; width: 2px; background: var(--mark); }
-.track .iv::before { left: 0; } .track .iv::after { right: 0; }
-.ratetext { font-size: 12px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.r, td.r { text-align: right; }
+td.n { font-family: var(--font-num); font-weight: 700; font-size: 13px; text-align: right; }
+td.n .of, .of-s { font-family: var(--font-ui); font-weight: 500; font-size: 11px; color: var(--ink-3); }
+td.dim { color: var(--ink-3); }
+tbody tr:hover td { background: var(--accent-wash); }
+tbody tr.sel td { background: var(--accent-soft); }
+tbody tr.pickable { cursor: pointer; }
+th button.sort { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+th button.sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+th button.sort[aria-sort]::after { content: "\2193"; color: var(--accent-ink); }
+th button.sort[aria-sort="ascending"]::after { content: "\2191"; }
+.tag { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--sunk); color: var(--ink-2); border: 1px solid var(--line); margin-right: 3px; }
+.tag.judge { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
+.tag.warnt { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.tag.good { background: var(--good-soft); color: var(--good-ink); border-color: transparent; }
+.tag.bad { background: var(--bad-soft); color: var(--bad-ink); border-color: transparent; }
+.minibar { display: inline-block; width: 64px; height: 6px; border-radius: 3px; background: var(--grid); vertical-align: middle; position: relative; overflow: hidden; }
+.minibar span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink-3); border-radius: 3px; }
+td.marks { white-space: normal; min-width: 200px; }
+td.marks .tag { margin: 1px 3px 1px 0; }
+.split2 > .panel { margin-top: 0; }
+.split2 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+@media (max-width: 1100px) { .split2 { grid-template-columns: minmax(0, 1fr); } }
 
-/* legend */
-.key { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 8px 0; color: var(--muted); font-size: 12px; }
-.sw { display: inline-block; width: 14px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 5px; }
-.sw.pass { background: var(--pass); } .sw.fail { background: var(--fail); }
-.sw.unknown { background: var(--hatch); border: 1px solid var(--unknown); }
-.sw.none { border: 1px dashed var(--muted); }
-.sw.iv { background: linear-gradient(var(--mark), var(--mark)) center / 100% 2px no-repeat; border-left: 2px solid var(--mark); border-right: 2px solid var(--mark); border-radius: 0; }
-.sw.floor { border: 2px dashed var(--floor); }
-.sw.band { background: var(--band); border-right: 2px solid var(--accent); }
-.sw.agent { background: var(--agent); } .sw.judge { background: var(--judge); }
+/* task grid */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.filters input[type="search"] { background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 9px; min-width: 180px; font-size: 12.5px; }
+.filters select { width: auto; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.toggle input { accent-color: var(--accent); }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--raised); padding: 5px 10px; font-weight: 600; font-size: 12px; cursor: pointer; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: baseline; }
+.seg button + button { border-left: 1px solid var(--line-2); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.seg button .num { font-size: 13px; }
+#grid td.cell { padding: 3px 2px; text-align: center; border-bottom-color: transparent; }
+#grid .c { display: inline-grid; place-items: center; min-width: 34px; height: 20px; border-radius: 3px; font: 700 10.5px/1 var(--font-num); color: var(--ink); background: var(--none-cell); padding: 0 3px; }
+#grid.dense .c { min-width: 14px; width: 14px; padding: 0; font-size: 0; }
+#grid .c.p1 { background: var(--good-cell); }
+#grid .c.p0 { background: var(--bad-cell); }
+#grid .c.pm { background: var(--mid-cell); }
+#grid .c.err { background: repeating-linear-gradient(135deg, var(--none-cell) 0 3px, transparent 3px 6px); color: var(--ink-3); }
+#grid .c.nr { background: transparent; color: var(--ink-3); }
+#grid th.cell { text-align: center; padding: 6px 2px; }
+#grid th.cell.pa, #grid td.cell.pa { background: var(--accent-wash); }
+#grid .vlabel { writing-mode: vertical-rl; transform: rotate(180deg); font: 500 9.5px var(--font-mono); text-transform: none; letter-spacing: 0; max-height: 92px; overflow: hidden; text-overflow: ellipsis; }
+#grid td.idc { position: sticky; left: 0; background: var(--surface); z-index: 1; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+#grid thead th.idc { z-index: 3; }
+.flipmark { font: 700 11px/1 var(--font-num); }
+.flipmark.bad { color: var(--bad-ink); }
+.flipmark.good { color: var(--good-ink); }
 
-/* detail areas */
-.detail {
-  margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
-  background: var(--raised); min-width: 0;
+/* stacked time bars */
+.tbar { display: flex; height: 10px; width: 100%; min-width: 120px; gap: 2px; }
+.tbar span { height: 100%; border-radius: 2px; }
+.tbar .a { background: var(--accent); }
+.tbar .j { background: var(--series-2); }
+
+/* popover */
+#pop {
+  position: fixed; z-index: 50; pointer-events: none; max-width: 300px;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line-2); border-radius: 7px;
+  padding: 7px 9px; font-size: 12px; line-height: 1.4; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
 }
-.detail h3 { margin-top: 0; overflow-wrap: anywhere; }
-.stackrow { display: grid; grid-template-columns: minmax(80px, 160px) minmax(0, 420px); gap: 4px 10px; align-items: center; margin: 6px 0; }
-.stackrow .name { overflow-wrap: anywhere; font-size: 12px; }
-.pfe { display: flex; height: 12px; border-radius: 3px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
-.pfe .p { background: var(--pass); } .pfe .f { background: var(--fail); }
-.pfe .e { background: var(--hatch); }
-.counts { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; grid-column: 2; margin-top: -2px; }
+#pop .pv { font: 700 18px/1.1 var(--font-num); }
+#pop .pl { color: var(--ink-3); font-size: 11px; }
+#pop .pr { display: flex; gap: 8px; justify-content: space-between; }
+#pop .mono { font-size: 11px; }
 
-/* compare */
-.compare-pick { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 14px 0 4px; }
-.compare-pick label { display: flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
-.compare-pick label b { white-space: nowrap; }
-.call { margin: 14px 0; border-radius: 10px; padding: 14px 16px; border: 1px solid var(--line); border-left-width: 6px; }
-.call .w { font-size: 24px; font-weight: 700; line-height: 1.1; }
-.call p { margin: 6px 0 0; max-width: 75ch; }
-.call.better { border-left-color: var(--pass); background: var(--pass-soft); }
-.call.worse { border-left-color: var(--fail); background: var(--fail-soft); }
-.call.cannot_tell, .call.unknown { border-left-color: var(--unknown); }
-.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 18px; font-size: 13px; }
-.sides div { overflow-wrap: anywhere; }
-.axis { position: relative; height: 64px; margin: 18px 14px 4px; }
-.axis .line { position: absolute; left: 0; right: 0; top: 30px; height: 1px; background: var(--line); }
-.axis .zero { position: absolute; top: 12px; height: 38px; width: 1px; background: var(--muted); }
-.axis .nf { position: absolute; top: 18px; height: 26px; background: var(--floor-soft); border: 2px dashed var(--floor); border-radius: 3px; }
-.axis .ci { position: absolute; top: 30px; height: 2px; margin-top: -1px; background: var(--mark); }
-.axis .ci::before, .axis .ci::after { content: ""; position: absolute; top: -6px; height: 14px; width: 2px; background: var(--mark); }
-.axis .ci::before { left: -1px; } .axis .ci::after { right: -1px; }
-.axis .dot { position: absolute; top: 24px; width: 12px; height: 12px; margin-left: -6px; border-radius: 6px; background: var(--mark); border: 2px solid var(--bg); }
-.axis .tick { position: absolute; top: 50px; font-size: 11px; color: var(--muted); transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.axis .tick.first { transform: none; } .axis .tick.last { transform: translateX(-100%); }
-.axis-words { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin: 0 14px; }
-
-/* tasks grid */
-.filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 14px 0 6px; }
-.filters label { display: flex; gap: 6px; align-items: center; font-size: 13px; min-width: 0; max-width: 100%; }
-.filters input[type="search"] { width: 200px; }
-.countline { font-size: 13px; color: var(--muted); margin: 6px 0; }
-td.gridcell { padding: 4px 4px; text-align: center; }
-th.runhead { max-width: 110px; overflow: hidden; text-overflow: ellipsis; text-align: center; padding: 6px 4px; font-weight: 500; }
-.cell {
-  display: inline-flex; flex-direction: column; align-items: stretch; justify-content: center; width: 52px; height: 30px;
-  border-radius: 4px; border: 1px solid var(--line); background: var(--raised); font-size: 11px;
-  font-variant-numeric: tabular-nums; overflow: hidden; line-height: 1;
+.loading { padding: 60px 20px; text-align: center; color: var(--ink-3); }
+@media (max-width: 860px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: end; }
+  .side-foot { display: none; }
+  nav.views { grid-auto-flow: column; }
+  nav.views button kbd { display: none; }
+  .strip { position: static; }
 }
-.cell .t { flex: 1; display: flex; align-items: center; justify-content: center; gap: 2px; }
-.cell .bar { display: flex; height: 6px; }
-.cell .bar .p { background: var(--pass); } .cell .bar .f { background: var(--fail); } .cell .bar .e { background: var(--hatch); }
-.cell.none { border-style: dashed; color: var(--muted); background: transparent; }
-.cell.erronly { background: var(--hatch); border-color: var(--unknown); }
-.cell.erronly .t { background: var(--raised); margin: 5px 8px; border-radius: 3px; flex: 1; }
-.cell .errmark { font-weight: 700; }
-
-/* time */
-.tbar { display: flex; height: 14px; width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
-.tbar .a { background: var(--agent); } .tbar .j { background: var(--judge); }
-.slow { display: grid; grid-template-columns: minmax(70px, 200px) minmax(0, 420px) auto; gap: 4px 10px; align-items: center; margin: 8px 0; }
-.slow .bar { height: 10px; background: var(--agent); border-radius: 2px; min-width: 2px; }
-.slow .name { overflow-wrap: anywhere; }
-
-.empty { color: var(--muted); font-style: italic; }
-.words { margin-top: 28px; font-size: 13px; color: var(--muted); max-width: 78ch; }
-.words p { margin: 4px 0; }
-
-@media (max-width: 560px) {
-  main { padding: 14px 12px 40px; }
-  .titlebox { text-align: left; }
-  .word { font-size: 36px; }
-  .why { font-size: 16px; }
-  .track { width: 130px; }
-  .tbar { width: 130px; }
-  .filters input[type="search"] { width: 100%; }
-  .filters label { flex: 1 1 100%; }
-  .filters label select { flex: 1; }
-  .compare-pick label { flex: 1 1 100%; }
-  .compare-pick label select { flex: 1; width: 0; }
-}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (forced-colors: active) { .tile, .card, .panel { border: 1px solid CanvasText; } }
 </style>
 </head>
 <body>
-<main>
-<header class="top">
-  <div class="pickers">
-    <div class="picker">
-      <label for="agent-picker">Agent</label>
-      <select id="agent-picker"></select>
+<div class="shell">
+  <aside class="side" aria-label="Agent, evaluation suite and view">
+    <div class="brand">
+      <svg class="glyph" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 12 L7 8 L10 10 L14 5" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <b>triana evals</b>
     </div>
-    <div class="picker" id="suite-pick">
-      <label for="set-picker">Suite</label>
-      <select id="set-picker"></select>
+    <div class="brand-title" id="title-text"></div>
+    <label class="field"><span>Agent</span><select id="agent-picker" aria-label="Agent"></select></label>
+    <label class="field" id="suite-field"><span>Evaluation suite</span><select id="set-picker" aria-label="Evaluation suite"></select></label>
+    <nav class="views" aria-label="Views">
+      <button type="button" id="nav-overview" data-view="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>Overview<kbd>1</kbd></button>
+      <button type="button" id="nav-history" data-view="history"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13 L6 8 L9 10 L14 3"/><path d="M2 2 V14 H14"/></svg>History<kbd>2</kbd></button>
+      <button type="button" id="nav-tasks" data-view="tasks"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3 H14 M2 8 H14 M2 13 H14"/></svg>Tasks<kbd>3</kbd></button>
+      <button type="button" id="nav-graders" data-view="graders"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 L6.5 12 L13 4"/></svg>Graders<kbd>4</kbd></button>
+      <button type="button" id="nav-runs" data-view="runs"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5 V8 L10.5 9.5"/></svg>Eval runs<kbd>5</kbd></button>
+    </nav>
+    <div class="side-foot">
+      <div class="source"><span class="dot" id="source-dot"></span><span id="source-text">loading</span></div>
+      <div>keys: 1&#8211;5 views &#183; r refresh</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="strip" id="eval-identity" aria-label="Which eval this is and the compared eval runs">
+      <div class="identity" id="identity-text"><span class="suite">Evaluation suite</span></div>
+      <div class="pairbar">
+        <label><span>Before</span><select id="run-a" aria-label="Before: eval run compared from"></select></label>
+        <span class="arrow" aria-hidden="true">&#8594;</span>
+        <label><span>After</span><select id="run-b" aria-label="After: eval run compared to"></select></label>
+        <button type="button" class="btn icon" id="swap" aria-label="Swap before and after" title="Swap before and after"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5 H12 L9.5 2.5 M13 11 H4 L6.5 13.5"/></svg></button>
+        <button type="button" class="btn" id="refresh" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8 A5.5 5.5 0 1 1 11.8 4"/><path d="M12.5 1.5 V4.5 H9.5"/></svg>Refresh</button>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+      <div class="loading" id="loading">Loading the eval runs of each suite&#8230;</div>
+
+      <section class="view" id="overview" aria-labelledby="h-overview" hidden>
+        <div class="view-head"><h1 id="h-overview">Overview</h1><div class="meta" id="overview-meta"></div></div>
+        <div id="setup" hidden></div>
+        <div class="group" id="verdict"></div>
+        <div class="group" id="changes"></div>
+        <div class="group" id="trust"></div>
+      </section>
+
+      <section class="view" id="history" aria-labelledby="h-history" hidden>
+        <div class="view-head"><h1 id="h-history">History</h1><div class="meta" id="history-meta"></div></div>
+        <div id="history-body"></div>
+      </section>
+
+      <section class="view" id="tasks" aria-labelledby="h-tasks" hidden>
+        <div class="view-head"><h1 id="h-tasks">Tasks</h1><div class="meta" id="tasks-meta"></div></div>
+        <div id="tasks-tiles"></div>
+        <div class="panel">
+          <div class="filters" id="task-filters"></div>
+          <div class="scroll tall"><table id="grid" aria-label="Tasks by eval run"></table></div>
+        </div>
+      </section>
+
+      <section class="view" id="graders" aria-labelledby="h-graders" hidden>
+        <div class="view-head"><h1 id="h-graders">Graders</h1><div class="meta" id="graders-meta"></div></div>
+        <div id="graders-body"></div>
+      </section>
+
+      <section class="view" id="runs" aria-labelledby="h-runs" hidden>
+        <div class="view-head"><h1 id="h-runs">Eval runs</h1><div class="meta" id="runs-meta"></div></div>
+        <div class="panel">
+          <div class="panel-head"><h3>Every eval run</h3><span class="meta" id="summary-meta"></span></div>
+          <div class="scroll"><table id="summary" aria-label="Eval runs of the suite"></table></div>
+        </div>
+        <div class="split2">
+          <div class="panel" id="run-detail"></div>
+          <div class="panel" id="time"></div>
+        </div>
+      </section>
     </div>
   </div>
-  <div class="titlebox">
-    <h1 id="page-title">triana-evals dashboard</h1>
-    <p class="note" id="page-meta"></p>
-  </div>
-</header>
-<p class="lede" id="lede">You changed your agent. Did the change help? This page compares two eval runs of one
-evaluation suite (suite): the latest eval run against the baseline, or against the eval run before it.</p>
-
-<section class="block" id="setup" aria-labelledby="setup-title" hidden>
-  <h2 id="setup-title">Get to a first eval run</h2>
-  <p id="setup-note"></p>
-  <ol class="steps">
-    <li>Add tasks to the suite: write a task file, or turn a real conversation into a task.
-      <pre><code>triana-evals tasks add TASK.json --reason "first tasks" --set DIR
-triana-evals tasks from-trace TRACE.json --list
-triana-evals tasks from-trace TRACE.json --cut N --id TASK_ID --checks GRADERS.json --reason "from a real conversation" --set DIR</code></pre></li>
-    <li>Start an eval run. Each task gets k trials, and each grader marks each trial pass or fail.
-      <pre><code>triana-evals run --agent "AGENT_COMMAND" --k 5 --label v1 --set DIR</code></pre></li>
-    <li>Run the suite again without changing the agent, then compare the two eval runs and save the
-      noise floor: how much two eval runs of the same agent differ by chance.
-      <pre><code>triana-evals run --agent "AGENT_COMMAND" --k 5 --label v1-again --set DIR
-triana-evals diff RUN_A RUN_B --save-noise-floor --set DIR</code></pre></li>
-    <li>Mark one of those eval runs as the baseline. Later eval runs are compared against it.
-      <pre><code>triana-evals baseline RUN_A --set DIR</code></pre></li>
-    <li>Change the agent, start a new eval run with a new label, and write this page again.
-      <pre><code>triana-evals run --agent "AGENT_COMMAND" --k 5 --label v2 --set DIR
-triana-evals dashboard --set AGENT/SUITE=DIR --out dashboard.html --force</code></pre></li>
-  </ol>
-</section>
-
-<section class="block" id="verdict" aria-labelledby="verdict-title">
-  <h2 id="verdict-title">Did the change help?</h2>
-  <div id="verdict-body"></div>
-</section>
-
-<section class="block" id="changes" aria-labelledby="changes-title">
-  <h2 id="changes-title">What changed</h2>
-  <div id="changes-body"></div>
-</section>
-
-<section class="block" id="trust" aria-labelledby="trust-title">
-  <h2 id="trust-title">Can you trust this number?</h2>
-  <div id="trust-body"></div>
-</section>
-
-<details class="more" id="details">
-  <summary>All eval runs, tasks and time</summary>
-  <div class="inner">
-    <h3>Suites of this agent</h3>
-    <p class="note">Each row uses the suite's latest complete eval run. Trials with no verdict count as neither a
-    pass nor a fail. Held-out tasks are counted in the totals but never named.</p>
-    <div id="summary"></div>
-
-    <div class="tabs" role="tablist" aria-label="Detail views">
-      <button type="button" role="tab" id="tab-runs" aria-controls="runs">Eval runs</button>
-      <button type="button" role="tab" id="tab-compare" aria-controls="compare">Compare</button>
-      <button type="button" role="tab" id="tab-tasks" aria-controls="tasks">Tasks</button>
-      <button type="button" role="tab" id="tab-time" aria-controls="time">Time</button>
-    </div>
-
-    <section id="runs" role="tabpanel" aria-labelledby="tab-runs" tabindex="0">
-      <p class="note">Pass rate of graded trials over every part of the suite. Click a column to sort, click an eval
-      run to see its graders and its trials with no verdict. The line with end marks is the 95% Wilson interval on
-      trials (trials of one task are not independent, so the true interval is wider). The dashed box is the saved
-      noise floor either side of the rate.</p>
-      <div class="key">
-        <span><span class="sw band"></span>pass rate</span>
-        <span><span class="sw iv"></span>95% interval</span>
-        <span><span class="sw floor"></span>noise floor either side of the rate</span>
-      </div>
-      <div id="runs-body"></div>
-      <div id="run-detail"></div>
-      <div id="floors"></div>
-    </section>
-
-    <section id="compare" role="tabpanel" aria-labelledby="tab-compare" tabindex="0" hidden>
-      <div class="compare-pick">
-        <label><b>Eval run A</b> <select id="run-a"></select></label>
-        <label><b>Eval run B</b> <select id="run-b"></select></label>
-      </div>
-      <p class="note">The difference is B minus A over the tasks both eval runs graded, from the same numbers as
-      <code>diff A B</code>. Only complete eval runs can be compared.</p>
-      <div id="compare-body"></div>
-    </section>
-
-    <section id="tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0" hidden>
-      <p class="note">Tasks of the everyday part and the regression eval. Held-out tasks are not shown.</p>
-      <div class="filters">
-        <label>Task <input type="search" id="task-filter" placeholder="filter by task id"></label>
-        <label>Health <select id="health-filter"></select></label>
-        <label>Tag <select id="tag-filter"></select></label>
-        <label><input type="checkbox" id="failing-filter"> failing in the latest eval run</label>
-      </div>
-      <div class="key" id="grid-key">
-        <span><span class="sw pass"></span>passed trials</span>
-        <span><span class="sw fail"></span>failed trials</span>
-        <span><span class="sw unknown"></span>trials with no verdict</span>
-        <span><span class="sw none"></span>not in this eval run</span>
-        <span>cell text: passed / graded, <b>!</b> some trials have no verdict</span>
-      </div>
-      <p class="countline" id="task-count"></p>
-      <div id="grid"></div>
-      <div id="task-detail"></div>
-    </section>
-
-    <section id="time" role="tabpanel" aria-labelledby="tab-time" tabindex="0" hidden>
-      <p class="note">Agent time is the agent socket call; model judge time is the model judge calls made while
-      grading. Wall time is the eval run's end minus its start. Bars share one scale within the suite. Slowest
-      tasks never include held-out or retired tasks.</p>
-      <div class="key">
-        <span><span class="sw agent"></span>agent time</span>
-        <span><span class="sw judge"></span>model judge time</span>
-      </div>
-      <div id="time-body"></div>
-      <div id="slowest"></div>
-    </section>
-  </div>
-</details>
-
-<div class="words">
-  <p><b>Words on this page.</b> An evaluation suite (suite) is a fixed list of tasks for one agent; its suite
-  version changes whenever a task changes. An eval run gives every task k trials. A grader marks each trial pass
-  or fail; a model judge is a grader that asks a model. A trial with no verdict is one where the agent or a
-  grader gave no answer; it counts as neither a pass nor a fail.</p>
-  <p>The suite has three parts: the everyday part you work against, the held-out part you never look at task by
-  task, and the regression eval of tasks that already pass and must keep passing.</p>
 </div>
-</main>
+<div id="pop" role="tooltip" hidden></div>
 <script type="application/json" id="triana-evals-data">@@DATA@@</script>
 <script>
 (function () {
   "use strict";
-  var data = JSON.parse(document.getElementById("triana-evals-data").textContent);
-  var TABS = ["runs", "compare", "tasks", "time"];
-  var FLAG_WORDS = { always_pass: "always passes", always_fail: "always fails",
-                     half_pass: "passes about half the time", never_run: "never ran" };
-  var state = { agent: 0, set: 0, tab: "runs", runSort: { key: "started", dir: 1 }, runPicked: null,
-                taskPicked: null, slowRun: null };
-  var agents = data.agents && data.agents.length ? data.agents : data.sets.map(function (s) { return { name: s.name, sets: [s.name] }; });
 
-  // ---------------------------------------------------------------- helpers
-  function el(tag, attrs, children) {
+  // ================================================================ constants
+  var VIEWS = ["overview", "history", "tasks", "graders", "runs"];
+  var FLAG_WORDS = { always_pass: "always passes", always_fail: "always fails", half_pass: "passes about half", never_run: "never ran" };
+  var PART_WORDS = { tune: "everyday", held_out: "held-out", regression: "regression" };
+  var CALL_WORDS = { better: "Better", worse: "Worse", cannot_tell: "Cannot tell", unknown: "Not enough data" };
+
+  var S = {
+    data: null, mode: "snapshot", fetchedAt: null,
+    agent: 0, set: -1, view: "overview", a: null, b: null, pick: null,
+    tasks: { q: "", flag: "", tag: "", failing: false, flip: "", sort: "id", dir: 1 },
+    runs: { sort: "started", dir: 1, picked: null }
+  };
+  var agents = [];
+
+  // ================================================================ small helpers
+  function el(tag, attrs, kids) {
     var node = document.createElement(tag);
-    Object.keys(attrs || {}).forEach(function (key) {
-      var value = attrs[key];
-      if (value === null || value === undefined || value === false) { return; }
-      if (key === "text") { node.textContent = value; }
-      else if (key === "onclick") { node.addEventListener("click", value); }
-      else { node.setAttribute(key, value === true ? "" : value); }
-    });
-    (children || []).forEach(function (child) {
-      if (child === null || child === undefined || child === false) { return; }
-      node.appendChild(typeof child === "string" || typeof child === "number" ? document.createTextNode(String(child)) : child);
-    });
+    setAttrs(node, attrs);
+    add(node, kids);
     return node;
   }
-  function fill(id, nodes) {
-    var host = document.getElementById(id);
-    host.textContent = "";
-    nodes.forEach(function (n) { if (n) { host.appendChild(n); } });
-    return host;
+  function svg(tag, attrs, kids) {
+    var node = document.createElementNS("http\u003a//www.w3.org/2000/svg", tag);
+    setAttrs(node, attrs);
+    add(node, kids);
+    return node;
   }
+  function setAttrs(node, attrs) {
+    Object.keys(attrs || {}).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) { return; }
+      if (k === "text") { node.textContent = v; }
+      else if (k === "class") { node.setAttribute("class", v); }
+      else if (k.slice(0, 2) === "on") { node.addEventListener(k.slice(2), v); }
+      else { node.setAttribute(k, v === true ? "" : v); }
+    });
+  }
+  function add(node, kids) {
+    (kids || []).forEach(function (c) {
+      if (c === null || c === undefined || c === false) { return; }
+      node.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
+    });
+  }
+  function $(id) { return document.getElementById(id); }
+  function fill(id, kids) { var n = typeof id === "string" ? $(id) : id; n.textContent = ""; add(n, kids); return n; }
   function isNum(x) { return typeof x === "number" && isFinite(x); }
-  function pct(x) { return isNum(x) ? (x * 100).toFixed(1) + "%" : "n/a"; }
-  function pts(x) { return isNum(x) ? (Math.abs(x) * 100).toFixed(1) + " points" : "n/a"; }
-  function signedPts(x) { return isNum(x) ? (x > 0 ? "+" : x < 0 ? "\u2212" : "") + (Math.abs(x) * 100).toFixed(1) : "n/a"; }
-  function dec(x, digits) { return isNum(x) ? x.toFixed(digits) : "n/a"; }
-  function secs(ms) { return isNum(ms) ? (ms / 1000).toFixed(1) + " s" : "n/a"; }
-  function of(a, b) { return a + " of " + b; }
-  function plural(n, word, many) { return n + " " + (n === 1 ? word : many || word + "s"); }
-  function interval(iv) { return iv ? pct(iv[0]) + " to " + pct(iv[1]) : "n/a"; }
-  function when(text) { return text ? text.replace("T", " ").replace(/:\d\d(\.\d+)?(Z|[+-]00:00)$/, " UTC") : "n/a"; }
-  function empty(text) { return el("p", { "class": "empty", text: text }); }
-  function clamp(x) { return Math.max(0, Math.min(1, x)); }
-  function code(text) { return el("code", { text: text }); }
-  function kindWord(kind) { return kind === "judge" ? "model judge" : (kind || "").replace(/_/g, " "); }
+  function f1(x) { return (x * 100).toFixed(1); }
+  function pctText(x) { return isNum(x) ? f1(x) + "%" : "\u2014"; }
+  function signed(x, digits) {
+    if (!isNum(x)) { return "\u2014"; }
+    var t = Math.abs(x).toFixed(digits === undefined ? 1 : digits);
+    if (Number(t) === 0) { return t; }
+    return (x > 0 ? "+" : "\u2212") + t;
+  }
+  function sPts(x) { return isNum(x) ? signed(x * 100) : "\u2014"; }
+  function money(x) { return !isNum(x) ? "\u2014" : "$" + (x >= 10 ? x.toFixed(2) : x >= 1 ? x.toFixed(2) : x.toFixed(3)); }
+  function dur(ms) {
+    if (!isNum(ms)) { return ["\u2014", ""]; }
+    var s = ms / 1000;
+    if (s < 90) { return [s.toFixed(1), "s"]; }
+    if (s < 5400) { return [(s / 60).toFixed(1), "min"]; }
+    return [(s / 3600).toFixed(2), "h"];
+  }
+  function durText(ms) { var d = dur(ms); return d[1] ? d[0] + " " + d[1] : d[0]; }
+  function plural(n, w, many) { return n + " " + (n === 1 ? w : many || w + "s"); }
+  function short(id) { return id && id.length > 12 ? id.slice(0, 12) : id; }
+  function when(text, withYear) {
+    if (!text) { return "\u2014"; }
+    var d = new Date(text);
+    if (isNaN(d.getTime())) { return text; }
+    var o = { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
+    if (withYear) { o.year = "numeric"; }
+    return d.toLocaleString(undefined, o);
+  }
+  function rate(p, n) { return n ? p / n : null; }
+  function kindWord(kind) { return kind === "judge" ? "model judge" : "code grader"; }
+  function kindDetail(kind) { return (kind || "unknown").replace(/_/g, " "); }
+
+  // ================================================================ data access
+  function currentSet() { return S.data && S.set >= 0 ? S.data.sets[S.set] : null; }
+  function setIndex(name) { return S.data.sets.map(function (s) { return s.name; }).indexOf(name); }
   function complete(set) { return set.runs.filter(function (r) { return r.status === "complete"; }); }
-  function latestComplete(set) { var done = complete(set); return done.length ? done[done.length - 1] : null; }
-  function runById(set, id) { return set.runs.filter(function (r) { return r.run_id === id; })[0] || null; }
-  function setByName(name) { return data.sets.map(function (s) { return s.name; }).indexOf(name); }
+  function latestComplete(set) { var d = complete(set); return d.length ? d[d.length - 1] : null; }
+  function runById(set, id) { return id ? set.runs.filter(function (r) { return r.run_id === id; })[0] || null : null; }
+  function runIndex(set, id) { return set.runs.map(function (r) { return r.run_id; }).indexOf(id); }
   function floorFor(set, run) {
+    if (!run) { return null; }
     var key = run.judge_identity ? run.set_version + ":" + run.judge_identity : run.set_version;
     return set.noise_floor.filter(function (f) { return f.key === key && f.method; })[0] || null;
   }
-  function runLabel(run) {
-    return run.run_id + " (" + run.agent_label + ")" + (run.status !== "complete" ? " \u2013 " + run.status : "");
-  }
-  function noVerdict(run) { return of(run.errors, run.graded + run.errors) + " trials"; }
-  function currentSet() { return data.sets[state.set] || null; }
-  function table(head, rows, attrs, fit) {
-    return el("div", { "class": fit ? "scroll fit" : "scroll" }, [el("table", attrs || {}, [el("thead", {}, [el("tr", {}, head)]), el("tbody", {}, rows)])]);
-  }
-  function th(text, cls) { return el("th", { "class": cls, text: text }); }
-  function td(content, cls) {
-    if (content && content.nodeType) { return el("td", { "class": cls }, [content]); }
-    return el("td", { "class": cls || "num", text: content === null || content === undefined ? "n/a" : String(content) });
-  }
-  function change(value) {
-    if (!isNum(value)) { return el("span", { "class": "muted", text: "n/a" }); }
-    return el("span", { "class": value > 0 ? "up" : value < 0 ? "down" : null, text: signedPts(value) + " points" });
-  }
-  function pfeBar(passed, failed, errors) {
-    var total = passed + failed + errors;
-    if (!total) { return el("div", { "class": "pfe" }); }
-    return el("div", { "class": "pfe", role: "img",
-      "aria-label": passed + " passed, " + failed + " failed, " + errors + " with no verdict" }, [
-      el("span", { "class": "p", style: "width:" + passed / total * 100 + "%" }),
-      el("span", { "class": "f", style: "width:" + failed / total * 100 + "%" }),
-      el("span", { "class": "e", style: "width:" + errors / total * 100 + "%" })
-    ]);
-  }
-  function rateBar(run, floor) {
-    if (!isNum(run.pass_rate)) { return el("span", { "class": "muted", text: "no graded trials" }); }
-    var track = el("div", { "class": "track", title: "pass rate " + pct(run.pass_rate) + ", 95% interval " +
-      interval(run.interval) + (floor ? ", noise floor \u00b1" + pts(floor.value) : "") }, [
-      el("div", { "class": "fill", style: "width:" + run.pass_rate * 100 + "%" })
-    ]);
-    if (run.interval) {
-      var lo = clamp(run.interval[0]), hi = clamp(run.interval[1]);
-      track.appendChild(el("div", { "class": "iv", style: "left:" + lo * 100 + "%;width:" + (hi - lo) * 100 + "%" }));
-    }
-    if (floor) {
-      var flo = clamp(run.pass_rate - floor.value), fhi = clamp(run.pass_rate + floor.value);
-      track.appendChild(el("div", { "class": "floor", style: "left:" + flo * 100 + "%;width:" + (fhi - flo) * 100 + "%" }));
-    }
-    return el("div", {}, [track, el("div", { "class": "ratetext", text: pct(run.pass_rate) + "  (" + interval(run.interval) + ")" })]);
-  }
-  function pickable(row, onPick, chosen) {
-    row.className = "pickable" + (chosen ? " chosen" : "");
-    row.addEventListener("click", function (event) {
-      if (event.target.closest("button")) { return; }
-      onPick();
-    });
-    return row;
-  }
   function findPair(set, a, b) {
-    var found = set.pairs.filter(function (p) { return p.run_a === a && p.run_b === b; })[0];
-    if (found) { return found; }
+    if (!a || !b || a === b) { return null; }
+    var hit = set.pairs.filter(function (p) { return p.run_a === a && p.run_b === b; })[0];
+    if (hit) { return hit; }
     var back = set.pairs.filter(function (p) { return p.run_a === b && p.run_b === a; })[0];
     if (!back) { return null; }
-    // The stored pair is the mirror: swap the sides without recomputing anything.
     var mirror = { better: "worse", worse: "better" };
     return {
       run_a: a, run_b: b, comparable: back.comparable, reason: back.reason, shared_tasks: back.shared_tasks,
@@ -527,721 +544,1038 @@ triana-evals dashboard --set AGENT/SUITE=DIR --out dashboard.html --force</code>
       flip_counts: { pass_to_fail: back.flip_counts.fail_to_pass, fail_to_pass: back.flip_counts.pass_to_fail }
     };
   }
-
-  // ---------------------------------------------------------------- the call in words (verdict and compare)
-  function callWord(call) {
-    return { better: "Better", worse: "Worse", cannot_tell: "Cannot tell", unknown: "Not enough data" }[call] || "Not enough data";
+  function pairRuns(set) { return { a: runById(set, S.a), b: runById(set, S.b) || latestComplete(set) }; }
+  function judgeChanged(set, run) { return !!(run && run.rejudged_from); }
+  function sameOrigin(a, b) {
+    if (!a || !b) { return false; }
+    var oa = a.rejudged_from || a.run_id, ob = b.rejudged_from || b.run_id;
+    return oa === ob;
   }
-  function diffWords(p) {
-    var where = "On the " + plural(p.shared_tasks, "task") + " graded in both eval runs, the pass rate ";
-    var moved = !isNum(p.mean_diff) ? "change is not known" : p.mean_diff === 0 ? "did not move"
-      : (p.mean_diff > 0 ? "went up by " : "went down by ") + pts(p.mean_diff);
-    var iv = p.interval ? " (95% interval " + signedPts(p.interval[0]) + " to " + signedPts(p.interval[1]) + " points)"
-      : " (no interval: fewer than 2 tasks in both)";
-    return where + moved + iv + ".";
+  function graderRate(run, id) {
+    var c = run ? run.checks.filter(function (x) { return x.check_id === id; })[0] : null;
+    if (!c) { return null; }
+    var n = c.passed + c.failed;
+    return { p: c.passed, n: n, r: rate(c.passed, n) };
   }
-  // Returns [main sentence, follow-up nodes] for a pair.
-  function callWhy(p, a, b) {
-    if (!p.comparable) {
-      return p.reason === "judge_differs"
-        ? ["These two eval runs were graded by different model judges, so they cannot be compared.",
-           ["Grade one of them again with ", code("rejudge"), " so both use the same model judge."]]
-        : ["These two eval runs have no task with a graded trial in both, so there is nothing to compare.", []];
+  function activeTasks(set) { return set.tasks.tune + set.tasks.held_out + set.tasks.regression; }
+  function plannedTrials(set, run) {
+    var cells = Object.keys(set.grid.cells[run.run_id] || {}).length;
+    var plan = run.k * (cells + (run.held_out_graded ? set.tasks.held_out : 0));
+    return Math.max(plan, run.graded + run.errors);
+  }
+  function warningsFor(set, codes, runs) {
+    var ids = runs.filter(Boolean).map(function (r) { return r.run_id; });
+    return set.warnings.filter(function (w) {
+      return codes.indexOf(w.code) >= 0 && (w.run_id === null || ids.indexOf(w.run_id) >= 0);
+    }).map(function (w) { return warningText(set, w); });
+  }
+  function warningText(set, w) {
+    var run = w.run_id ? "eval run " + w.run_id : "";
+    switch (w.code) {
+      case "no_noise_floor": return "No noise floor saved for the latest suite version" + (latestComplete(set) && latestComplete(set).judge_identity ? " and model judge" : "") + ". Save one: diff A B --save-noise-floor";
+      case "judge_unpinned": return "Model judge not pinned in " + run + ". Pin it with --judge-lock";
+      case "high_error_rate": return "Over 10% of trials with no verdict in " + run;
+      case "run_incomplete": return run + " is not complete";
+      case "single_trial": return "1 trial per task in " + run + ": pass^k equals the pass rate";
+      default: return w.code + (run ? " in " + run : "");
     }
-    var main = diffWords(p);
-    if (!isNum(p.noise_floor)) {
-      if (a.set_version !== b.set_version) {
-        return [main, ["The two eval runs used different suite versions, so no noise floor applies. Compare two eval runs of the same suite version."]];
-      }
-      return [main, ["No noise floor is saved for this suite version" + (b.judge_identity ? " and model judge" : "") + ", so the change cannot be called yet. Run the suite twice without changing the agent, then save one with ",
-        code("diff A B --save-noise-floor"), "."]];
-    }
-    var floor = "The noise floor is " + pts(p.noise_floor) + ": two eval runs of the same agent can differ this much by chance. ";
-    var rest;
-    if (p.call === "better" || p.call === "worse") {
-      rest = "The change is larger than the noise floor and the whole interval is " + (p.call === "better" ? "above" : "below") + " zero.";
-    } else if (p.verdict === "inside") {
-      rest = "The change is within the noise floor, so it may be chance.";
-    } else if (!p.interval) {
-      rest = "The change is larger than the noise floor, but with fewer than 2 tasks in both there is no interval to compare with zero.";
-    } else {
-      rest = "The change is larger than the noise floor, but the interval includes zero, so it may still be chance.";
-    }
-    return [main, [floor + rest]];
   }
 
-  // ---------------------------------------------------------------- state: agent, suite and tab in the address hash
+  // ================================================================ popover (help marks and chart hover)
+  var pop = null;
+  function showPop(target, content, at) {
+    pop = pop || $("pop");
+    fill(pop, typeof content === "string" ? [content] : content);
+    pop.hidden = false;
+    var r = at || target.getBoundingClientRect();
+    var w = pop.offsetWidth, h = pop.offsetHeight;
+    var x = Math.min(window.innerWidth - w - 8, Math.max(8, (r.left + (r.width || 0) / 2) - w / 2));
+    var y = r.top - h - 8;
+    if (y < 8) { y = (r.bottom || r.top) + 10; }
+    pop.style.left = x + "px";
+    pop.style.top = y + "px";
+  }
+  function hidePop() { if (pop) { pop.hidden = true; } }
+  function helpMark(text, cls, label) {
+    var b = el("button", { type: "button", "class": cls || "help", "aria-label": (label || "Help") + ": " + text, text: cls === "warn" ? "!" : "?" });
+    b.addEventListener("mouseenter", function () { showPop(b, text); });
+    b.addEventListener("focus", function () { showPop(b, text); });
+    b.addEventListener("mouseleave", hidePop);
+    b.addEventListener("blur", hidePop);
+    return b;
+  }
+  function hoverHelp(node, content) {
+    node.addEventListener("mouseenter", function () { showPop(node, typeof content === "function" ? content() : content); });
+    node.addEventListener("mouseleave", hidePop);
+    return node;
+  }
+
+  // ================================================================ tiles
+  // spec: {label, value, unit, of: [n, total, word], sub, help, warns: [text], pair: {a, b, delta, tone}, tone, valueClass, extra}
+  function tile(spec) {
+    var marks = el("span", { "class": "marks" }, [
+      (spec.warns || []).length ? helpMark(spec.warns.join(" \u00b7 "), "warn", "Warning") : null,
+      spec.help ? helpMark(spec.help) : null
+    ]);
+    var value = el("div", { "class": "t-value" }, [
+      el("span", { "class": "num" + (spec.word ? " word" : "") + (spec.value === "\u2014" ? " none" : "") + (spec.valueClass ? " " + spec.valueClass : ""), text: spec.value }),
+      spec.unit ? el("span", { "class": "unit", text: spec.unit }) : null,
+      spec.of ? el("span", { "class": "of" }, [spec.of[0] === null ? null : el("b", { text: String(spec.of[0]) }), (spec.of[0] === null ? "of " : " of ") + spec.of[1] + (spec.of[2] ? " " + spec.of[2] : "")]) : null
+    ]);
+    var pair = null;
+    if (spec.pair) {
+      pair = el("div", { "class": "t-pair" }, [
+        el("span", { "class": "num b", text: spec.pair.a }), el("span", { "class": "to", text: "\u2192" }),
+        el("span", { "class": "num", text: spec.pair.b }),
+        spec.pair.delta !== undefined ? el("span", { "class": "delta" + (spec.pair.tone ? " " + spec.pair.tone : ""), text: spec.pair.delta }) : null
+      ]);
+    }
+    return el("div", { "class": "tile" + (spec.tone ? " tone-" + spec.tone : ""), id: spec.id }, [
+      el("div", { "class": "t-head" }, [el("span", { "class": "t-label" + (spec.label === "pass^k" ? " raw" : ""), text: spec.label }), marks]),
+      value,
+      spec.sub ? el("div", { "class": "t-sub", text: spec.sub, title: spec.sub }) : null,
+      spec.extra || null,
+      pair
+    ]);
+  }
+  function groupHead(title, meta) {
+    return el("div", { "class": "group-head" }, [el("h2", { text: title }), el("span", { "class": "rule" }), meta ? el("span", { "class": "meta", text: meta }) : null]);
+  }
+  function emptyBox(title, line) {
+    return el("div", { "class": "empty" }, [el("b", { text: title }), line ? (typeof line === "string" ? el("span", { text: line }) : line) : null]);
+  }
+
+  // ================================================================ hash state
   function readHash() {
     var text = (window.location.hash || "").replace(/^#/, "");
     var out = {};
-    if (TABS.indexOf(text) >= 0) { out.tab = text; return out; }  // a bare tab name, as in step 10
+    if (VIEWS.indexOf(text) >= 0) { out.view = text; return out; }
     text.split("&").forEach(function (part) {
       var at = part.indexOf("=");
       if (at < 0) { return; }
-      try { out[part.slice(0, at)] = decodeURIComponent(part.slice(at + 1)); } catch (e) { /* ignore a bad part */ }
+      try { out[part.slice(0, at)] = decodeURIComponent(part.slice(at + 1)); } catch (e) { /* skip a bad part */ }
     });
     return out;
   }
   function writeHash() {
-    var agent = agents[state.agent], set = currentSet();
-    var parts = [];
+    var set = currentSet(), agent = agents[S.agent];
+    var parts = ["view=" + S.view];
     if (agent) { parts.push("agent=" + encodeURIComponent(agent.name)); }
     if (set) { parts.push("suite=" + encodeURIComponent(set.name)); }
-    if (document.getElementById("details").open) { parts.push("tab=" + state.tab); }
+    if (S.a) { parts.push("a=" + encodeURIComponent(S.a)); }
+    if (S.b) { parts.push("b=" + encodeURIComponent(S.b)); }
     var hash = "#" + parts.join("&");
-    if (window.location.hash === hash) { return; }
-    try { window.history.replaceState(null, "", hash); } catch (e) { window.location.hash = hash; }
+    if (window.location.hash !== hash) {
+      try { window.history.replaceState(null, "", hash); } catch (e) { window.location.hash = hash; }
+    }
   }
   function applyHash() {
     var h = readHash();
-    var agentIndex = agents.map(function (a) { return a.name; }).indexOf(h.agent);
-    if (agentIndex < 0 && h.suite !== undefined) {
-      agentIndex = agents.map(function (a) { return a.sets.indexOf(h.suite) >= 0; }).indexOf(true);
-    }
-    chooseAgent(agentIndex >= 0 ? agentIndex : 0, h.suite, false);
-    if (h.tab && TABS.indexOf(h.tab) >= 0) {
-      document.getElementById("details").open = true;
-      showTab(h.tab, false);
-    }
+    var ai = agents.map(function (a) { return a.name; }).indexOf(h.agent);
+    if (ai < 0 && h.suite !== undefined) { ai = agents.map(function (a) { return a.sets.indexOf(h.suite) >= 0; }).indexOf(true); }
+    if (h.view && VIEWS.indexOf(h.view) >= 0) { S.view = h.view; }
+    chooseAgent(ai >= 0 ? ai : 0, h.suite, { a: h.a, b: h.b });
   }
 
-  function showTab(name, focus) {
-    state.tab = name;
-    TABS.forEach(function (tab) {
-      var button = document.getElementById("tab-" + tab);
-      var open = tab === name;
-      button.setAttribute("aria-selected", open ? "true" : "false");
-      button.tabIndex = open ? 0 : -1;
-      document.getElementById(tab).hidden = !open;
-      if (open && focus) { button.focus(); }
-    });
-  }
-  function goTab(name, focus) { showTab(name, focus); writeHash(); }
-
-  function chooseAgent(index, suiteName, write) {
-    state.agent = index;
+  // ================================================================ choosing agent, suite, pair, view
+  function chooseAgent(index, suiteName, pair) {
+    S.agent = index;
     var agent = agents[index];
-    var picker = document.getElementById("agent-picker");
-    picker.value = String(index);
-    var setPicker = document.getElementById("set-picker");
-    setPicker.textContent = "";
+    $("agent-picker").value = String(index);
     var names = agent ? agent.sets : [];
-    names.forEach(function (name) { setPicker.appendChild(el("option", { value: name, text: name })); });
-    document.getElementById("suite-pick").hidden = names.length < 2;
-    var name = names.indexOf(suiteName) >= 0 ? suiteName : names[0];
-    chooseSet(name, write);
+    fill("set-picker", names.map(function (n) { return el("option", { value: n, text: n }); }));
+    $("suite-field").hidden = names.length < 2;
+    chooseSet(names.indexOf(suiteName) >= 0 ? suiteName : names[0], pair);
   }
-  function chooseSet(name, write) {
-    state.set = setByName(name);
-    state.runPicked = null;
-    state.taskPicked = null;
-    state.slowRun = null;
-    if (name !== undefined) { document.getElementById("set-picker").value = name; }
-    drawAll();
-    if (write) { writeHash(); }
+  function chooseSet(name, pair) {
+    S.set = name === undefined ? -1 : setIndex(name);
+    if (name !== undefined) { $("set-picker").value = name; }
+    S.pick = null; S.runs.picked = null;
+    S.tasks = { q: "", flag: "", tag: "", failing: false, flip: "", sort: "id", dir: 1 };
+    setPair(pair);
+    render();
   }
-
-  // ---------------------------------------------------------------- 1. verdict
-  function runLine(set, run, extra) {
-    var bits = ["Eval run ", code(run.run_id), " \u00b7 label " + run.agent_label + " \u00b7 " + when(run.started_at)];
-    if (run.run_id === set.baseline_run_id) { bits.push(el("span", { "class": "badge base", text: "baseline" })); }
-    bits.push(el("br"), el("span", { "class": "muted", text: of(run.passed, run.graded) + " graded trials passed (" + pct(run.pass_rate) + ")" +
-      (run.errors ? ", " + plural(run.errors, "trial") + " with no verdict" : "") + (extra || "") }));
-    return bits;
-  }
-  function drawVerdict(set) {
-    var done = complete(set), latest = latestComplete(set);
-    if (!set.default_pair) {
-      var word = el("div", { "class": "word unknown", text: "Not enough data" });
-      var why;
-      if (done.length === 1 && set.baseline_run_id !== latest.run_id) {
-        why = "This suite has one complete eval run only, so there is nothing to compare it with yet. Change the agent and start another eval run, or run it again unchanged to measure the noise floor.";
-      } else {
-        why = "Nothing has been run since the baseline (eval run " + set.baseline_run_id + "). Change the agent, then start a new eval run of this suite.";
-      }
-      fill("verdict-body", [word, el("p", { "class": "why", text: why }),
-        el("dl", { "class": "pair" }, [el("dt", { text: done.length === 1 ? "Only eval run" : "Latest" }), el("dd", {}, runLine(set, latest))])]);
-      return null;
+  function setPair(pair) {
+    var set = currentSet();
+    S.a = null; S.b = null;
+    if (!set) { return; }
+    if (pair && runById(set, pair.b)) {
+      S.b = pair.b;
+      S.a = runById(set, pair.a) ? pair.a : null;
+    } else if (set.default_pair) {
+      S.a = set.default_pair.run_a; S.b = set.default_pair.run_b;
+    } else {
+      var last = latestComplete(set) || set.runs[set.runs.length - 1];
+      S.b = last ? last.run_id : null;
+      S.a = null;
     }
-    var a = runById(set, set.default_pair.run_a), b = runById(set, set.default_pair.run_b);
-    var p = findPair(set, a.run_id, b.run_id);
-    if (!p) { fill("verdict-body", [empty("No comparison is stored for these two eval runs.")]); return null; }
-    var why2 = callWhy(p, a, b);
-    fill("verdict-body", [
-      el("div", { "class": "word " + p.call, role: "status", text: callWord(p.call) }),
-      el("p", { "class": "why", text: why2[0] }),
-      why2[1].length ? el("p", { "class": "why2" }, why2[1]) : null,
-      el("dl", { "class": "pair" }, [
-        el("dt", { text: "Before" }), el("dd", {}, runLine(set, a)),
-        el("dt", { text: "After" }), el("dd", {}, runLine(set, b))
-      ]),
-      el("p", { "class": "note", text: a.run_id === set.baseline_run_id
-        ? "The latest eval run is compared with the baseline. Mark another one with baseline RUN_ID."
-        : "No baseline is marked, so the latest eval run is compared with the one before it. Mark a baseline with baseline RUN_ID." })
-    ]);
-    return p;
+  }
+  function choosePair(a, b) {
+    S.a = a || null; S.b = b || null; S.pick = null;
+    render();
+  }
+  function showView(name, focus) {
+    S.view = name;
+    VIEWS.forEach(function (v) {
+      $(v).hidden = v !== name || !S.data;
+      var nav = $("nav-" + v);
+      if (v === name) { nav.setAttribute("aria-current", "page"); } else { nav.removeAttribute("aria-current"); }
+    });
+    if (focus) { $("nav-" + name).focus(); }
   }
 
-  // ---------------------------------------------------------------- 2. changes
-  function flipBlock(title, ids, count) {
-    var held = count - ids.length;
+  // ================================================================ render all
+  function render() {
+    hidePop();
+    var set = currentSet();
+    drawPairPickers(set);
+    drawIdentity(set);
+    showView(S.view);
+    $("loading").hidden = !!S.data;
+    if (!S.data) { return; }
+    var drawers = { overview: drawOverview, history: drawHistory, tasks: drawTasks, graders: drawGraders, runs: drawRuns };
+    drawers[S.view](set);
+    writeHash();
+  }
+
+  function runOption(set, r, chosen) {
+    var bits = [r.run_id, r.agent_label];
+    if (r.run_id === set.baseline_run_id) { bits.push("baseline"); }
+    if (r.rejudged_from) { bits.push("judge changed"); }
+    if (r.status !== "complete") { bits.push(r.status); }
+    bits.push(when(r.started_at));
+    return el("option", { value: r.run_id, text: bits.join(" \u00b7 "), selected: chosen });
+  }
+  function drawPairPickers(set) {
+    var runs = set ? set.runs.slice().reverse() : [];
+    fill("run-a", [el("option", { value: "", text: "\u2014 none \u2014" })].concat(runs.map(function (r) { return runOption(set, r, r.run_id === S.a); })));
+    fill("run-b", runs.length ? runs.map(function (r) { return runOption(set, r, r.run_id === S.b); }) : [el("option", { value: "", text: "no eval run yet" })]);
+    $("run-a").value = S.a || "";
+    $("run-b").value = S.b || "";
+    $("run-a").disabled = $("run-b").disabled = !runs.length;
+    $("swap").disabled = !S.a || !S.b;
+  }
+
+  function drawIdentity(set) {
+    var host = $("identity-text");
+    if (!set) { fill(host, [el("span", { "class": "suite", text: S.data ? "No evaluation suite" : "Evaluation suite" })]); return; }
+    var latest = latestComplete(set), b = pairRuns(set).b || latest;
+    var kind = latest && isNum(latest.pass_rate) ? (latest.pass_rate < 0.9 ? "capability eval" : "regression eval") : null;
+    var graders = graderIds(set);
+    var judges = graders.filter(function (c) { return c.kind === "judge"; }).length;
+    var parts = [
+      el("span", { "class": "suite", text: set.name }),
+      el("span", { "class": "idf", title: "suite version " + set.set_version }, ["suite version", el("code", { text: short(set.set_version) })]),
+      el("span", { "class": "idf" }, [el("b", { text: String(activeTasks(set)) }), "tasks:", el("b", { text: String(set.tasks.tune) }), "everyday \u00b7", el("b", { text: String(set.tasks.held_out) }), "held-out \u00b7", el("b", { text: String(set.tasks.regression) }), "regression"]),
+      kind ? el("span", { "class": "chip accent", title: "Latest complete eval run passes " + pctText(latest.pass_rate) + (kind === "capability eval" ? ": below 90%, so there is room to climb." : ": 90% or more, so it guards against going back.") }, [kind]) : null,
+      b ? el("span", { "class": "idf" }, [el("b", { text: String(graders.length - judges) }), "code " + (graders.length - judges === 1 ? "grader" : "graders") + " \u00b7", el("b", { text: String(judges) }), judges === 1 ? "model judge" : "model judges"]) : null,
+      b ? el("span", { "class": "idf" }, [el("b", { text: String(b.k) }), b.k === 1 ? "trial per task" : "trials per task"]) : null,
+      b && b.judge_identity ? el("span", { "class": "chip judge", title: "Model judge identity of the after eval run" }, ["judge", el("code", { text: short(b.judge_identity) })]) : null
+    ];
+    fill(host, parts);
+  }
+
+  // ================================================================ overview
+  function verdictReason(p, set, a, b) {
+    if (!b) { return "no eval run yet"; }
+    if (!a) {
+      if (complete(set).length < 2) { return "one complete eval run only"; }
+      if (set.baseline_run_id === b.run_id) { return "nothing run since the baseline"; }
+      return "choose a before eval run";
+    }
+    if (a.run_id === b.run_id) { return "same eval run on both sides"; }
+    if (!p) { return a.status !== "complete" || b.status !== "complete" ? "an eval run is not complete" : "no comparison"; }
+    if (!p.comparable) { return p.reason === "judge_differs" ? "different model judges" : "no shared tasks"; }
+    if (!isNum(p.noise_floor)) { return a.set_version !== b.set_version ? "different suite versions" : "no noise floor saved"; }
+    if (p.call === "better" || p.call === "worse") { return "beyond noise, interval clear of 0"; }
+    if (p.verdict === "inside") { return "inside the noise floor"; }
+    if (!p.interval) { return "too few shared tasks for an interval"; }
+    return "interval crosses 0";
+  }
+  function callTone(call) { return call === "better" ? "good" : call === "worse" ? "bad" : null; }
+
+  function diffScale(p) {
+    var width = 240, height = 30, mid = width / 2;
+    var floor = isNum(p.noise_floor) ? p.noise_floor : 0;
+    var reach = Math.max(Math.abs(p.mean_diff || 0), floor, p.interval ? Math.max(Math.abs(p.interval[0]), Math.abs(p.interval[1])) : 0, 0.05) * 1.15;
+    function x(v) { return mid + v / reach * (width / 2 - 4); }
+    var tone = p.call === "better" ? "var(--good)" : p.call === "worse" ? "var(--bad)" : "var(--ink)";
+    var g = svg("svg", { "class": "scale", viewBox: "0 0 " + width + " " + height, preserveAspectRatio: "none", role: "img",
+      "aria-label": "Change " + sPts(p.mean_diff) + " points, interval " + (p.interval ? sPts(p.interval[0]) + " to " + sPts(p.interval[1]) : "none") + ", noise floor " + (floor ? "\u00b1" + f1(floor) : "none") });
+    add(g, [
+      floor ? svg("rect", { x: x(-floor), y: 5, width: x(floor) - x(-floor), height: 16, rx: 2, fill: "var(--band-strong)" }) : null,
+      floor ? svg("line", { x1: x(-floor), x2: x(-floor), y1: 6, y2: 20, "class": "noise-edge", stroke: "var(--ink-3)", "stroke-dasharray": "3 2" }) : null,
+      floor ? svg("line", { x1: x(floor), x2: x(floor), y1: 6, y2: 20, stroke: "var(--ink-3)", "stroke-dasharray": "3 2" }) : null,
+      svg("line", { x1: 0, x2: width, y1: 13, y2: 13, stroke: "var(--axis)" }),
+      svg("line", { x1: mid, x2: mid, y1: 2, y2: 24, stroke: "var(--ink-3)" }),
+      p.interval ? svg("line", { x1: x(p.interval[0]), x2: x(p.interval[1]), y1: 13, y2: 13, stroke: tone, "stroke-width": 4, "stroke-linecap": "round" }) : null,
+      isNum(p.mean_diff) ? svg("circle", { cx: x(p.mean_diff), cy: 13, r: 4.5, fill: tone, stroke: "var(--surface)", "stroke-width": 2 }) : null,
+      svg("text", { x: mid, y: 30, "text-anchor": "middle", "font-size": 8, fill: "var(--ink-3)", text: "0" })
+    ]);
+    g.style.fontFamily = "var(--font-num)";
+    return g;
+  }
+
+  function drawOverview(set) {
+    var meta = $("overview-meta");
+    if (!set) { fill("verdict", [emptyBox("No evaluation suite", "Name one with --set or --config.")]); fill("changes", []); fill("trust", []); $("setup").hidden = true; fill(meta, []); return; }
+    var pr = pairRuns(set), a = pr.a, b = pr.b;
+    var done = complete(set);
+    var noRun = done.length === 0;
+    $("setup").hidden = !noRun;
+    ["verdict", "changes", "trust"].forEach(function (id) { $(id).hidden = noRun; });
+    fill(meta, [el("span", { text: plural(set.runs.length, "eval run") + " \u00b7 " + done.length + " complete" })]);
+    if (noRun) { drawSetup(set); return; }
+    var p = a && b ? findPair(set, a.run_id, b.run_id) : null;
+
+    // ---- verdict
+    var floorEntry = floorFor(set, a || b);
+    var floorVal = p && isNum(p.noise_floor) ? p.noise_floor : floorEntry ? floorEntry.value : null;
+    var call = p ? p.call : "unknown";
+    var rejudgeOnly = a && b && sameOrigin(a, b) && a.run_id !== b.run_id;
+    var changeTile = tile({
+      label: "Change", value: p && isNum(p.mean_diff) ? sPts(p.mean_diff) : "\u2014", unit: p && isNum(p.mean_diff) ? "pts" : "",
+      valueClass: callTone(call),
+      sub: p && p.comparable ? (p.interval ? "95% " + sPts(p.interval[0]) + " to " + sPts(p.interval[1]) + " \u00b7 " : "") + plural(p.shared_tasks, "shared task") : verdictReason(p, set, a, b),
+      help: "Paired change in pass rate, after minus before, over tasks graded in both eval runs. The bar is its 95% interval; the grey band is the noise floor.",
+      warns: rejudgeOnly ? ["Judge changed: both sides grade the same agent replies, so this change is the model judge, not the agent"] : [],
+      extra: p && p.comparable ? diffScale(p) : null
+    });
+    var nowTile = tile({
+      label: "Pass rate now", value: b && isNum(b.pass_rate) ? f1(b.pass_rate) : "\u2014", unit: b && isNum(b.pass_rate) ? "%" : "",
+      of: b ? [b.passed, b.graded, "graded"] : null,
+      sub: b && b.interval ? "95% " + f1(b.interval[0]) + "\u2013" + f1(b.interval[1]) + "% \u00b7 " + b.run_id : b ? b.run_id : "",
+      help: "Share of graded trials that passed in the after eval run. Trials with no verdict are left out.",
+      pair: a && b ? { a: pctText(a.pass_rate), b: pctText(b.pass_rate), delta: isNum(a.pass_rate) && isNum(b.pass_rate) ? sPts(b.pass_rate - a.pass_rate) + " pts" : "\u2014" } : null
+    });
+    var floorTile = tile({
+      label: "Noise floor", value: isNum(floorVal) ? "\u00b1" + f1(floorVal) : "\u2014", unit: isNum(floorVal) ? "pts" : "",
+      sub: floorEntry ? "from " + floorEntry.run_a + " vs " + floorEntry.run_b : "not saved",
+      help: "How far two eval runs of the same agent move by chance. A change inside it may be noise.",
+      warns: warningsFor(set, ["no_noise_floor"], [])
+    });
+    var callTile = tile({
+      label: "Call", value: CALL_WORDS[call] || "Not enough data", word: true, tone: callTone(call) || (call === "cannot_tell" ? "accent" : null),
+      valueClass: callTone(call), sub: verdictReason(p, set, a, b),
+      help: "Better or Worse only when the change is beyond the noise floor and its whole interval is on one side of 0."
+    });
+    fill("verdict", [groupHead("Did the change help?", a && b ? "before " + a.run_id + " \u2192 after " + b.run_id : null), el("div", { "class": "tiles four" }, [nowTile, changeTile, floorTile, callTile])]);
+
+    // ---- changes
+    var broken = p ? p.flip_counts.pass_to_fail : null, fixed = p ? p.flip_counts.fail_to_pass : null;
+    var bNamed = p ? p.flips.pass_to_fail : [], fNamed = p ? p.flips.fail_to_pass : [];
+    var bTotal = b.graded + b.errors;
+    var topReason = Object.keys(b.error_reasons).sort(function (x, y) { return b.error_reasons[y] - b.error_reasons[x]; })[0];
+    var changeTiles = [
+      tile({ label: "Tasks broken", value: p && p.comparable ? String(broken) : "\u2014", valueClass: broken ? "bad" : null,
+        sub: p && p.comparable ? "pass \u2192 fail" + (broken > bNamed.length ? " \u00b7 " + (broken - bNamed.length) + " held-out" : "") : "no comparison",
+        help: "Tasks that passed every graded trial before and failed every graded trial after." }),
+      tile({ label: "Tasks fixed", value: p && p.comparable ? String(fixed) : "\u2014", valueClass: fixed ? "good" : null,
+        sub: p && p.comparable ? "fail \u2192 pass" + (fixed > fNamed.length ? " \u00b7 " + (fixed - fNamed.length) + " held-out" : "") : "no comparison",
+        help: "Tasks that failed every graded trial before and passed every graded trial after." }),
+      tile({ label: "Trials with no verdict", value: String(b.errors), of: [null, bTotal, "trials"], sub: topReason ? topReason.replace(/_/g, " ") + " \u00d7" + b.error_reasons[topReason] : "none",
+        help: "Trials where the agent or a grader gave no answer. They count as neither pass nor fail.",
+        warns: warningsFor(set, ["high_error_rate"], [b]),
+        pair: a ? { a: String(a.errors), b: String(b.errors), delta: signed(b.errors - a.errors, 0) } : null }),
+      tile({ label: "pass^k", value: isNum(b.pass_hat_k) ? f1(b.pass_hat_k) : "\u2014", unit: isNum(b.pass_hat_k) ? "%" : "",
+        sub: "k = " + b.k + " \u00b7 all k trials pass",
+        help: "Chance that every one of k trials of a task passes: how reliably the agent repeats a pass.",
+        warns: warningsFor(set, ["single_trial"], [b]),
+        pair: a ? { a: pctText(a.pass_hat_k), b: pctText(b.pass_hat_k), delta: isNum(a.pass_hat_k) && isNum(b.pass_hat_k) ? sPts(b.pass_hat_k - a.pass_hat_k) : "\u2014" } : null })
+    ];
+    var flipLists = p && p.comparable && (bNamed.length || fNamed.length) ? el("div", { "class": "flips" }, [
+      idList("Broken", bNamed, "bad", "broken"), idList("Fixed", fNamed, "good", "fixed")
+    ]) : null;
+    fill("changes", [groupHead("What changed"), el("div", { "class": "tiles four" }, changeTiles), flipLists]);
+
+    // ---- trust
+    var active = activeTasks(set), hc = set.health_counts;
+    var movable = active - hc.always_pass - hc.always_fail;
+    var ag = set.agreement;
+    var planned = plannedTrials(set, b);
+    var cov = set.coverage;
+    var stale = ag && ag.stale ? [plural(ag.stale, "stale label") + ": its grader changed since labelling"] : [];
+    var trustTiles = [
+      tile({ label: "Can show a change", value: String(movable), of: [null, active, "tasks"],
+        sub: hc.always_pass + " always pass \u00b7 " + hc.always_fail + " always fail",
+        help: "Active tasks that neither always pass nor always fail across eval runs. Only these can move the pass rate." }),
+      tile({ label: "Held-out tasks", value: String(set.tasks.held_out),
+        sub: set.tasks.held_out ? plural(b.held_out_graded, "trial") + " graded in " + b.run_id : "none set aside",
+        help: "Tasks kept out of everyday tuning, so a gain there is not tuned to the tasks.",
+        warns: set.tasks.held_out && !b.held_out_graded ? ["Held-out part not run in " + b.run_id] : [] }),
+      tile({ label: "Grader agreement", value: ag && ag.labelled ? f1(ag.agree / ag.labelled) : "\u2014", unit: ag && ag.labelled ? "%" : "",
+        of: ag ? [ag.agree, ag.labelled, "labels"] : null, sub: ag ? "human labels on " + ag.run_id : "no human labels",
+        help: "How often graders agree with human labels on the latest complete eval run.",
+        warns: stale.concat(warningsFor(set, ["judge_unpinned"], [a, b])) }),
+      tile({ label: "Eval run coverage", value: planned ? f1(b.graded / planned) : "\u2014", unit: planned ? "%" : "",
+        of: [b.graded, planned, "trials"], sub: "graded of planned \u00b7 " + b.run_id,
+        help: "Graded trials of the trials the eval run planned. The rest have no verdict or did not run.",
+        warns: warningsFor(set, ["run_incomplete"], [b]) }),
+      tile({ label: "Category coverage", value: cov && cov.total ? f1(cov.covered / cov.total) : "\u2014", unit: cov && cov.total ? "%" : "",
+        of: cov ? [cov.covered, cov.total, "categories"] : null, sub: cov ? (cov.total - cov.covered ? (cov.total - cov.covered) + " with no task" : "every category has a task") : "not declared",
+        help: cov ? "Categories in coverage.json with at least one active task carrying one of their tags." : "Not declared: add coverage.json to the suite folder to list the categories it should cover.",
+        extra: cov && cov.categories.length ? categoryDots(cov) : null })
+    ];
+    fill("trust", [groupHead("Can you trust this number?"), el("div", { "class": "tiles five" }, trustTiles)]);
+  }
+  function categoryDots(cov) {
+    return el("div", { "class": "dots", role: "list", "aria-label": "Categories" }, cov.categories.map(function (c) {
+      var d = el("i", { "class": c.tasks ? "on" : "", role: "listitem", "aria-label": c.name + ": " + plural(c.tasks, "task"), tabindex: "0" });
+      d.addEventListener("focus", function () { showPop(d, [el("div", { "class": "pv", text: String(c.tasks) }), el("div", { "class": "pl", text: c.name })]); });
+      d.addEventListener("blur", hidePop);
+      return hoverHelp(d, function () { return [el("div", { "class": "pv", text: String(c.tasks) }), el("div", { "class": "pl", text: (c.tasks === 1 ? "task \u00b7 " : "tasks \u00b7 ") + c.name })]; });
+    }));
+  }
+  function idList(title, ids, tone, flip) {
+    var max = 10, shown = ids.slice(0, max);
     return el("div", {}, [
-      el("p", { "class": "count", text: title + ": " + plural(count, "task") }),
-      held > 0 ? el("p", { "class": "note", text: plural(held, "task") + " of the held-out part, counted but not named." }) : null,
-      ids.length ? el("div", { "class": "chips" }, ids.map(function (id) { return code(id); }))
-                 : (held > 0 ? null : el("p", { "class": "empty", text: "None." }))
+      el("span", { "class": "eyebrow", text: title + " \u00b7 " + ids.length }),
+      el("div", { "class": "chips" }, shown.map(function (id) { return el("span", { "class": "idchip " + tone, text: id }); }).concat([
+        ids.length > max ? el("button", { type: "button", "class": "more", text: "+" + (ids.length - max) + " in Tasks", onclick: function () { S.tasks.flip = flip; goView("tasks"); } }) : null,
+        !ids.length ? el("span", { "class": "t-sub", text: "none" }) : null
+      ]))
     ]);
   }
-  function tagChanges(set, a, b) {
-    var cellsA = set.grid.cells[a.run_id] || {}, cellsB = set.grid.cells[b.run_id] || {};
-    var tags = {};
-    set.grid.task_ids.forEach(function (id) {
-      (set.grid.tags[id] || []).forEach(function (t) { (tags[t] = tags[t] || []).push(id); });
-    });
-    var names = Object.keys(tags).sort();
-    if (!names.length) { return empty("No task of the everyday part or the regression eval has a tag."); }
-    function sum(cells, ids) {
-      return ids.reduce(function (acc, id) { var c = cells[id]; if (c) { acc.p += c.passed; acc.g += c.graded; } return acc; }, { p: 0, g: 0 });
-    }
-    function side(s) { return of(s.p, s.g) + (s.g ? " (" + pct(s.p / s.g) + ")" : ""); }
-    return table([th("Tag"), th("Tasks", "num"), th("Before: trials passed", "num"), th("After: trials passed", "num"), th("Change", "num")],
-      names.map(function (t) {
-        var sa = sum(cellsA, tags[t]), sb = sum(cellsB, tags[t]);
-        return el("tr", {}, [td(el("span", { "class": "tag", text: t })), td(tags[t].length), td(side(sa)), td(side(sb)),
-          td(change(sa.g && sb.g ? sb.p / sb.g - sa.p / sa.g : null), "num")]);
-      }));
-  }
-  function graderChanges(a, b) {
-    var ids = {};
-    a.checks.concat(b.checks).forEach(function (c) { ids[c.check_id] = c.kind; });
-    var names = Object.keys(ids).sort();
-    if (!names.length) { return empty("No grader ran on a task that may be named."); }
-    function get(run, id) { return run.checks.filter(function (c) { return c.check_id === id; })[0] || null; }
-    function side(c) {
-      if (!c) { return "did not run"; }
-      var n = c.passed + c.failed;
-      return of(c.passed, n) + (n ? " (" + pct(c.passed / n) + ")" : "");
-    }
-    return table([th("Grader"), th("Kind"), th("Before: trials passed", "num"), th("After: trials passed", "num"), th("Change", "num")],
-      names.map(function (id) {
-        var ca = get(a, id), cb = get(b, id);
-        var na = ca ? ca.passed + ca.failed : 0, nb = cb ? cb.passed + cb.failed : 0;
-        return el("tr", {}, [td(code(id)), td(kindWord(ids[id]), "nowrap"), td(side(ca)), td(side(cb)),
-          td(change(na && nb ? cb.passed / nb - ca.passed / na : null), "num")]);
-      }));
-  }
-  function drawChanges(set, p) {
-    if (!p) {
-      fill("changes-body", [empty("Nothing to compare yet: this needs two complete eval runs.")]);
-      return;
-    }
-    var a = runById(set, p.run_a), b = runById(set, p.run_b);
-    var nodes = [];
-    if (p.comparable) {
-      nodes.push(el("p", { "class": "note", text: "A task counts as passing when every graded trial passed. These are the tasks graded in both eval runs whose result flipped." }));
-      nodes.push(el("div", { "class": "cols" }, [
-        flipBlock("Pass to fail", p.flips.pass_to_fail, p.flip_counts.pass_to_fail),
-        flipBlock("Fail to pass", p.flips.fail_to_pass, p.flip_counts.fail_to_pass)
-      ]));
-    } else {
-      nodes.push(empty("These two eval runs cannot be compared task by task."));
-    }
-    nodes.push(el("h3", { text: "Change by tag" }));
-    nodes.push(tagChanges(set, a, b));
-    nodes.push(el("h3", { text: "Change by grader" }));
-    nodes.push(graderChanges(a, b));
-    nodes.push(el("p", { "class": "note", text: "Both tables use each eval run's own trials and leave out the held-out part." }));
-    fill("changes-body", nodes);
-  }
-
-  // ---------------------------------------------------------------- 3. trust
-  function warningText(set, w) {
-    var run = w.run_id ? runById(set, w.run_id) : null;
-    var latest = latestComplete(set);
-    switch (w.code) {
-      case "no_noise_floor":
-        return ["No noise floor is saved for the latest complete eval run" + (latest ? " (" + latest.run_id + ")" : "") +
-          ", so a difference cannot be called yet. Save one with ", code("diff A B --save-noise-floor"),
-          " on two eval runs of the same agent."];
-      case "judge_unpinned":
-        return ["Eval run ", code(w.run_id), " used a model judge with no lock file, so the model judge could change without notice."];
-      case "high_error_rate":
-        return ["Eval run ", code(w.run_id), " has " + (run ? noVerdict(run) : "many trials") +
-          " with no verdict, more than 1 in 10, so its pass rate covers fewer trials than planned."];
-      case "run_incomplete":
-        return ["Eval run ", code(w.run_id), " is not complete" + (run ? " (" + run.status + ")" : "") +
-          ", so it is left out of every comparison."];
-      case "single_trial":
-        return ["Eval run ", code(w.run_id), " gave each task one trial only (k is 1), so it cannot show how much the agent varies from trial to trial."];
-      default:
-        return [w.code + (w.run_id ? " on eval run " + w.run_id : "")];
-    }
-  }
-  function drawTrust(set, p) {
-    var t = set.tasks, h = set.health_counts;
-    var active = t.tune + t.held_out + t.regression;
-    var runB = p ? runById(set, p.run_b) : latestComplete(set);
-    var runA = p ? runById(set, p.run_a) : null;
-    var facts = [];
-    facts.push(el("li", { text: "The suite has " + plural(active, "active task") + ": " + t.tune + " in the everyday part, " +
-      t.held_out + " in the held-out part and " + t.regression + " in the regression eval" +
-      (t.retired ? " (" + t.retired + " retired)." : ".") }));
-    facts.push(el("li", { text: "Task health over the complete eval runs of this suite version: " +
-      of(h.always_pass, active) + " always pass, " + of(h.always_fail, active) + " always fail, " +
-      of(h.half_pass, active) + " pass about half the time, and " + of(h.never_run, active) + " never ran." +
-      (h.always_pass || h.always_fail ? " Tasks that always pass or always fail cannot show a change." : "") }));
-    if (t.held_out === 0) {
-      facts.push(el("li", { text: "This suite has no held-out part, so nothing shows whether a gain holds beyond the everyday tasks." }));
-    } else if (runB.held_out_graded > 0) {
-      facts.push(el("li", { text: "The held-out part was run in eval run " + runB.run_id + ": " +
-        plural(runB.held_out_graded, "graded trial") + " of " + plural(t.held_out, "held-out task") + "." }));
-    } else {
-      facts.push(el("li", { text: "The held-out part has no graded trial in eval run " + runB.run_id +
-        ", so a gain may be tuned to the everyday tasks and not hold on new ones." }));
-    }
-    var g = set.agreement;
-    if (!g) {
-      facts.push(el("li", {}, ["No human labels yet for eval run " + runB.run_id + ", so nobody has compared the graders with a person yet. Start with ",
-        code("label-queue " + runB.run_id + " --out SHEET.json --set DIR"), "."]));
-    } else {
-      facts.push(el("li", { text: "Human labels: the graders agree with a person on " + of(g.agree, g.labelled) +
-        " labelled results in eval run " + g.run_id + (g.labelled ? " (" + pct(g.agree / g.labelled) + ")" : "") + "." +
-        (g.stale ? " " + plural(g.stale, "older label") + " no longer count" + (g.stale === 1 ? "s" : "") + " because the grader changed since." : "") }));
-    }
-    [runA, runB].forEach(function (run) {
-      if (!run) { return; }
-      var reasons = Object.keys(run.error_reasons).sort(function (x, y) { return run.error_reasons[y] - run.error_reasons[x]; });
-      facts.push(el("li", {}, ["Eval run " + run.run_id + ": " + noVerdict(run) + " with no verdict" +
-        (run.errors ? ". They count as neither a pass nor a fail. Most common reason: " : "."),
-        run.errors && reasons.length ? code(reasons[0]) : null, run.errors && reasons.length ? "." : null]));
-    });
-    var warnings = set.warnings.map(function (w) { return el("li", {}, warningText(set, w)); });
-    fill("trust-body", [
-      el("ul", { "class": "facts" }, facts),
-      warnings.length ? el("h3", { text: "Warnings" }) : null,
-      warnings.length ? el("ul", { "class": "warnings" }, warnings) : el("p", { "class": "note", text: "No warnings for this suite." })
-    ]);
-  }
-
-  // ---------------------------------------------------------------- setup
   function drawSetup(set) {
-    var others = set.runs.length;
-    fill("setup-note", [document.createTextNode(others
-      ? "Suite " + set.name + " has " + plural(others, "eval run") + " but none is complete. Finish one with run --resume RUN_ID, or follow these steps."
-      : "Suite " + set.name + " has no eval run yet. These steps get you to a first answer. Replace DIR with the suite directory.")]);
-  }
-
-  // ---------------------------------------------------------------- summary (inside details)
-  function drawSummary() {
-    var agent = agents[state.agent];
-    var sets = (agent ? agent.sets : []).map(function (n) { return data.sets[setByName(n)]; }).filter(Boolean);
-    fill("summary", [table(
-      ["Suite", "Suite version", "Tasks (everyday / held-out / regression / retired)", "Eval runs", "Latest complete eval run",
-       "Label", "Passed of graded", "Pass rate", "95% interval", "No verdict"].map(function (hd, i) {
-        return th(hd, [2, 3, 6, 7, 8, 9].indexOf(i) >= 0 ? "num" : null);
-      }),
-      sets.map(function (set) {
-        var t = set.tasks, run = latestComplete(set);
-        var cells = [td(set.name, "nowrap"), td(code(set.set_version)),
-                     td(t.tune + " / " + t.held_out + " / " + t.regression + " / " + t.retired), td(set.runs.length)];
-        cells = cells.concat(run ? [td(code(run.run_id)), td(run.agent_label, "nowrap"), td(of(run.passed, run.graded)),
-          td(pct(run.pass_rate)), td(interval(run.interval)), td(noVerdict(run))]
-          : [el("td", { colspan: "6", "class": "muted", text: "no complete eval run" })]);
-        return el("tr", {}, cells);
-      })
-    )]);
-  }
-
-  // ---------------------------------------------------------------- runs tab
-  var RUN_COLUMNS = [
-    { key: "run", label: "Eval run", value: function (r) { return r.run_id; } },
-    { key: "label", label: "Label", value: function (r) { return r.agent_label; } },
-    { key: "started", label: "Started", value: function (r) { return r.started_at; } },
-    { key: "k", label: "k", num: true, value: function (r) { return r.k; } },
-    { key: "judge", label: "Model judge", value: function (r) { return r.judge_identity || ""; } },
-    { key: "graded", label: "Passed", num: true, value: function (r) { return r.graded; } },
-    { key: "rate", label: "Pass rate", value: function (r) { return r.pass_rate; } },
-    { key: "floor", label: "Noise floor", num: true, value: function (r, set) { var f = floorFor(set, r); return f ? f.value : null; } },
-    { key: "pak", label: "pass@k", num: true, value: function (r) { return r.pass_at_k; } },
-    { key: "phk", label: "pass^k", num: true, value: function (r) { return r.pass_hat_k; } },
-    { key: "errors", label: "No verdict", num: true, value: function (r) { return r.errors; } },
-    { key: "cost", label: "Cost (USD)", num: true, value: function (r) { return r.cost_usd_total; } }
-  ];
-  function compareValues(a, b) {
-    var na = a === null || a === undefined || a === "", nb = b === null || b === undefined || b === "";
-    if (na || nb) { return na === nb ? 0 : na ? 1 : -1; }
-    return a < b ? -1 : a > b ? 1 : 0;
-  }
-  function drawRuns() {
-    var set = currentSet();
-    if (!set || !set.runs.length) {
-      fill("runs-body", [empty("No eval run yet in this suite.")]);
-      fill("run-detail", []);
-      fill("floors", []);
-      return;
-    }
-    var column = RUN_COLUMNS.filter(function (c) { return c.key === state.runSort.key; })[0] || RUN_COLUMNS[2];
-    var dir = state.runSort.dir;
-    var runs = set.runs.slice().sort(function (a, b) {
-      var c = compareValues(column.value(a, set), column.value(b, set));
-      if (c && (column.value(a, set) === null || column.value(b, set) === null)) { return c; }
-      return c * dir || compareValues(a.started_at, b.started_at);
-    });
-    var head = RUN_COLUMNS.map(function (c) {
-      var sorted = c.key === state.runSort.key;
-      return el("th", { "class": "sortable" + (c.num ? " num" : ""), scope: "col",
-        "aria-sort": sorted ? (dir > 0 ? "ascending" : "descending") : null }, [
-        el("button", { type: "button", onclick: function () {
-          state.runSort = { key: c.key, dir: sorted ? -dir : 1 };
-          drawRuns();
-        } }, [c.label, el("span", { "class": "sort-mark", "aria-hidden": "true", text: sorted ? (dir > 0 ? "\u2191" : "\u2193") : "" })])
-      ]);
-    });
-    var rows = runs.map(function (run) {
-      var floor = floorFor(set, run);
-      var badges = [];
-      if (run.run_id === set.baseline_run_id) { badges.push(el("span", { "class": "badge base", text: "baseline" })); }
-      if (run.status !== "complete") { badges.push(el("span", { "class": "badge", text: run.status })); }
-      if (run.rejudged_from) { badges.push(el("span", { "class": "badge", text: "graded again from " + run.rejudged_from })); }
-      if (run.set_version !== set.set_version) { badges.push(el("span", { "class": "badge", text: "older suite version" })); }
-      var pick = function () { state.runPicked = run.run_id; drawRuns(); };
-      return pickable(el("tr", {}, [
-        el("td", {}, [el("button", { type: "button", "class": "linkish", text: run.run_id, onclick: pick,
-          "aria-label": "Show graders of eval run " + run.run_id }), el("span", {}, badges)]),
-        td(run.agent_label, "nowrap"), td(when(run.started_at)), td(run.k), td(code(run.judge_identity || "none"), "nowrap"),
-        td(of(run.passed, run.graded)), td(rateBar(run, floor)), td(floor ? "\u00b1" + pts(floor.value) : "none saved"),
-        td(dec(run.pass_at_k, 3)), td(dec(run.pass_hat_k, 3)), td(run.errors), td(dec(run.cost_usd_total, 4))
-      ]), pick, run.run_id === state.runPicked);
-    });
-    fill("runs-body", [table(head, rows)]);
-    drawRunDetail(set);
-    fill("floors", set.noise_floor.length ? [
-      el("h3", { text: "Saved noise floors of this suite" }),
-      table([th("Key (suite version : model judge)"), th("Value", "num"), th("Method"), th("Eval runs")],
-        set.noise_floor.map(function (f) {
-          return el("tr", {}, [td(code(f.key)), td("\u00b1" + pts(f.value)), td(f.method || "old method (not used)", "nowrap"),
-                               td(f.run_a + " and " + f.run_b, "nowrap")]);
-        }))
-    ] : [el("p", { "class": "note", text: "No noise floor is saved for this suite." })]);
-  }
-  function drawRunDetail(set) {
-    var run = state.runPicked ? runById(set, state.runPicked) : null;
-    if (!run) { fill("run-detail", [el("p", { "class": "note", text: "Choose an eval run to see its graders and its trials with no verdict." })]); return; }
-    var graders = run.checks.length ? run.checks.map(function (c) {
-      return el("div", { "class": "stackrow" }, [
-        el("div", { "class": "name" }, [code(c.check_id), el("span", { "class": "muted", text: " " + kindWord(c.kind) })]),
-        pfeBar(c.passed, c.failed, c.errors),
-        el("div", { "class": "counts", text: of(c.passed, c.passed + c.failed) + " passed, " + c.failed + " failed" })
-      ]);
-    }) : [empty("No grader ran on a task that may be named.")];
-    var reasons = Object.keys(run.error_reasons).sort();
-    var errorTotal = reasons.reduce(function (n, k) { return n + run.error_reasons[k]; }, 0);
-    var errorList = reasons.length ? reasons.map(function (reason) {
-      var n = run.error_reasons[reason];
-      return el("div", { "class": "stackrow" }, [
-        el("div", { "class": "name" }, [code(reason)]),
-        el("div", { "class": "pfe" }, [el("span", { "class": "e", style: "width:" + n / errorTotal * 100 + "%" })]),
-        el("div", { "class": "counts", text: of(n, errorTotal) + " trials with no verdict" })
-      ]);
-    }) : [empty("Every trial has a verdict.")];
-    var warnings = set.warnings.filter(function (w) { return w.run_id === run.run_id; });
-    fill("run-detail", [el("div", { "class": "detail" }, [
-      el("h3", { text: "Eval run " + runLabel(run) }),
-      el("p", { "class": "note", text: of(run.passed, run.graded) + " graded trials passed (" + pct(run.pass_rate) + "), " +
-        noVerdict(run) + " with no verdict. Grader counts leave out the held-out part; the no-verdict counts include it." }),
-      warnings.length ? el("ul", { "class": "warnings" }, warnings.map(function (w) { return el("li", {}, warningText(set, w)); })) : null,
-      el("div", { "class": "cols" }, [
-        el("div", {}, [el("h3", { text: "Graders" })].concat(graders)),
-        el("div", {}, [el("h3", { text: "No verdict, by reason" })].concat(errorList))
-      ])
-    ])]);
-  }
-
-  // ---------------------------------------------------------------- compare tab
-  function fillRunSelect(id, runs, value) {
-    var select = document.getElementById(id);
-    select.textContent = "";
-    runs.forEach(function (run) { select.appendChild(el("option", { value: run.run_id, text: runLabel(run) })); });
-    select.disabled = runs.length < 2;
-    if (value) { select.value = value; }
-  }
-  function drawCompareSelects() {
-    var set = currentSet();
-    var done = set ? complete(set) : [];
-    var dp = set && set.default_pair;
-    fillRunSelect("run-a", done, dp ? dp.run_a : done.length >= 2 ? done[done.length - 2].run_id : null);
-    fillRunSelect("run-b", done, dp ? dp.run_b : done.length >= 1 ? done[done.length - 1].run_id : null);
-  }
-  function axis(p) {
-    if (!p.comparable || !isNum(p.mean_diff)) { return null; }
-    var reach = Math.max(Math.abs(p.mean_diff), p.noise_floor || 0,
-      p.interval ? Math.max(Math.abs(p.interval[0]), Math.abs(p.interval[1])) : 0) * 1.1;
-    var span = [0.05, 0.1, 0.2, 0.25, 0.5, 1].filter(function (s) { return s >= reach; })[0] || 1;
-    function x(v) { return (Math.max(-span, Math.min(span, v)) + span) / (2 * span) * 100; }
-    var parts = [el("div", { "class": "line" })];
-    if (isNum(p.noise_floor)) {
-      parts.push(el("div", { "class": "nf", style: "left:" + x(-p.noise_floor) + "%;width:" + (x(p.noise_floor) - x(-p.noise_floor)) + "%",
-        title: "noise floor \u00b1" + pts(p.noise_floor) }));
-    }
-    parts.push(el("div", { "class": "zero", style: "left:" + x(0) + "%" }));
-    if (p.interval) {
-      parts.push(el("div", { "class": "ci", style: "left:" + x(p.interval[0]) + "%;width:" + (x(p.interval[1]) - x(p.interval[0])) + "%",
-        title: "95% interval " + signedPts(p.interval[0]) + " to " + signedPts(p.interval[1]) + " points" }));
-    }
-    parts.push(el("div", { "class": "dot", style: "left:" + x(p.mean_diff) + "%", title: "difference " + signedPts(p.mean_diff) + " points" }));
-    parts.push(el("div", { "class": "tick first", style: "left:0", text: signedPts(-span) }));
-    parts.push(el("div", { "class": "tick", style: "left:50%", text: "0" }));
-    parts.push(el("div", { "class": "tick last", style: "left:100%", text: signedPts(span) }));
-    return el("div", {}, [
-      el("h3", { text: "Difference B minus A, in points" }),
-      el("div", { "class": "key" }, [
-        el("span", {}, [el("span", { "class": "sw", style: "background:var(--mark);border-radius:7px" }), "mean difference " + signedPts(p.mean_diff)]),
-        el("span", {}, [el("span", { "class": "sw iv" }), p.interval ? "95% interval " + signedPts(p.interval[0]) + " to " + signedPts(p.interval[1]) : "no interval"]),
-        el("span", {}, [el("span", { "class": "sw floor" }), isNum(p.noise_floor) ? "noise floor \u00b1" + (p.noise_floor * 100).toFixed(1) : "no noise floor"])
-      ]),
-      el("div", { "class": "axis", role: "img", "aria-label": "difference B minus A " + signedPts(p.mean_diff) + " points on an axis centred on zero" }, parts),
-      el("div", { "class": "axis-words" }, [el("span", { text: "B worse" }), el("span", { text: "B better" })])
-    ]);
-  }
-  function drawCompare() {
-    var set = currentSet();
-    var done = set ? complete(set) : [];
-    if (done.length < 2) {
-      fill("compare-body", [empty(done.length ? "This suite has one complete eval run; a comparison needs two." : "This suite has no complete eval run yet; a comparison needs two.")]);
-      return;
-    }
-    var aId = document.getElementById("run-a").value, bId = document.getElementById("run-b").value;
-    if (aId === bId) { fill("compare-body", [empty("Choose two different eval runs.")]); return; }
-    var a = runById(set, aId), b = runById(set, bId), p = findPair(set, aId, bId);
-    if (!p) { fill("compare-body", [empty("No comparison is stored for these two eval runs.")]); return; }
-    function sideText(tag, run) {
-      return el("div", {}, [el("b", { text: tag + ": " }), code(run.run_id), " " + run.agent_label + ", " +
-        of(run.passed, run.graded) + " passed (" + pct(run.pass_rate) + "), " + plural(run.errors, "trial") + " with no verdict, model judge ",
-        code(run.judge_identity || "none")]);
-    }
-    var why = callWhy(p, a, b);
-    fill("compare-body", [
-      el("div", { "class": "call " + p.call }, [
-        el("div", { "class": "w", text: callWord(p.call) }),
-        el("p", { text: why[0] }),
-        why[1].length ? el("p", {}, why[1]) : null
-      ]),
-      el("div", { "class": "sides" }, [sideText("A", a), sideText("B", b)]),
-      axis(p),
-      p.comparable ? el("div", { "class": "cols" }, [
-        flipBlock("Pass to fail", p.flips.pass_to_fail, p.flip_counts.pass_to_fail),
-        flipBlock("Fail to pass", p.flips.fail_to_pass, p.flip_counts.fail_to_pass)
-      ]) : null,
-      el("h3", { text: "Change by grader" }),
-      el("p", { "class": "note", text: "Each eval run's own grader counts over tasks that may be named, not only the shared tasks." }),
-      graderChanges(a, b)
+    var runs = set.runs.length, done = complete(set).length, active = activeTasks(set);
+    var steps = [
+      { what: "Tasks", n: active, unit: "active", done: active > 0, cmd: "triana-evals tasks add FILE --set DIR" },
+      { what: "First eval run", n: done, unit: "complete", done: done > 0, cmd: "triana-evals run --agent CMD --k 3 --set DIR" },
+      { what: "Noise floor", n: set.noise_floor.length, unit: "saved", done: set.noise_floor.length > 0, cmd: "triana-evals diff A B --save-noise-floor --set DIR" },
+      { what: "Baseline", n: set.baseline_run_id ? 1 : 0, unit: "marked", done: !!set.baseline_run_id, cmd: "triana-evals baseline RUN_ID --set DIR" }
+    ];
+    var next = steps.map(function (s) { return s.done; }).indexOf(false);
+    fill("setup", [
+      groupHead("Set up this suite", runs ? plural(runs, "eval run") + ", none complete" : "no eval run yet"),
+      el("ol", { "class": "steps" }, steps.map(function (s, i) {
+        return el("li", { "class": s.done ? "done" : i === next ? "next" : "" }, [
+          el("div", { "class": "state" }, [el("span", { "class": "num", text: String(s.n) }), el("span", { "class": "t-sub", text: s.unit })]),
+          el("span", { "class": "what", text: s.what }), el("code", { text: s.cmd })
+        ]);
+      }))
     ]);
   }
 
-  // ---------------------------------------------------------------- tasks tab
-  function drawTaskFilters() {
-    var set = currentSet();
-    var flags = {}, tags = {};
-    if (set) {
-      set.grid.task_ids.forEach(function (id) {
-        (set.grid.health[id] || []).forEach(function (f) { flags[f] = (flags[f] || 0) + 1; });
-        (set.grid.tags[id] || []).forEach(function (t) { tags[t] = (tags[t] || 0) + 1; });
+  // ================================================================ history (small multiples)
+  function breaksOf(runs) {
+    var out = [];
+    for (var i = 1; i < runs.length; i++) {
+      var sv = runs[i].set_version !== runs[i - 1].set_version, jd = runs[i].judge_identity !== runs[i - 1].judge_identity;
+      if (sv || jd) { out.push({ i: i, suite: sv, judge: jd }); }
+    }
+    return out;
+  }
+  function niceMax(v) {
+    if (!(v > 0)) { return 1; }
+    var e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e;
+    var n = m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10;
+    return n * e;
+  }
+
+  // opts: {values, lo, hi, rate, fmt, height, band, label, tip(i)}
+  function lineChart(host, set, opts) {
+    var runs = set.runs, n = runs.length;
+    var W = Math.max(260, host.clientWidth || 340), H = opts.height || 132;
+    var compact = !!opts.compact;
+    var padL = compact ? 4 : 38, padR = compact ? 4 : 14, padT = compact ? 5 : 20, padB = compact ? 5 : 24;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var vals = opts.values;
+    var present = vals.filter(isNum);
+    var yMax = opts.rate ? 1 : niceMax(Math.max.apply(null, present.concat([0])) * 1.08);
+    function X(i) { return padL + (n === 1 ? pw / 2 : i / (n - 1) * pw); }
+    function Y(v) { return padT + ph - Math.max(0, Math.min(1, v / yMax)) * ph; }
+    var g = svg("svg", { "class": "chart", width: W, height: H, viewBox: "0 0 " + W + " " + H, tabindex: "0", role: "img",
+      "aria-label": opts.label + " by eval run, " + n + " eval runs. Use left and right arrows to read values, Enter to choose." });
+    var ticks = compact ? [0, 1] : present.length ? [0, 0.5, 1] : [0];
+    ticks.map(function (t) { return t * yMax; }).forEach(function (t) {
+      add(g, [svg("line", { "class": t === 0 ? "axis" : "grid", x1: padL, x2: W - padR, y1: Y(t), y2: Y(t) }),
+        compact || !present.length ? null : svg("text", { "class": "tick", x: padL - 6, y: Y(t) + 3, "text-anchor": "end", text: opts.tickFmt(t) })]);
+    });
+    if (!present.length) {
+      add(g, [svg("text", { x: padL + pw / 2, y: padT + ph / 2, "text-anchor": "middle", text: opts.emptyText || "not reported" })]);
+      host.appendChild(g);
+      return;
+    }
+    // noise band around the before eval run
+    if (opts.band) {
+      var b0 = Y(Math.min(yMax, opts.band.center + opts.band.half)), b1 = Y(Math.max(0, opts.band.center - opts.band.half));
+      add(g, [svg("rect", { "class": "noise", x: padL, y: b0, width: pw, height: Math.max(1, b1 - b0) }),
+        svg("line", { "class": "noise-edge", x1: padL, x2: W - padR, y1: b0, y2: b0 }),
+        svg("line", { "class": "noise-edge", x1: padL, x2: W - padR, y1: b1, y2: b1 }),
+        compact ? null : svg("text", { x: W - padR, y: b0 - 3, "text-anchor": "end", text: "noise \u00b1" + f1(opts.band.half) })]);
+    }
+    // segments split at suite version or judge changes, and at missing values
+    var brks = breaksOf(runs), brkAt = {};
+    brks.forEach(function (b) { brkAt[b.i] = b; });
+    var segs = [], cur = [];
+    for (var i = 0; i < n; i++) {
+      if (brkAt[i] || !isNum(vals[i])) { if (cur.length) { segs.push(cur); } cur = []; }
+      if (isNum(vals[i])) { cur.push(i); }
+    }
+    if (cur.length) { segs.push(cur); }
+    if (opts.lo && opts.hi) {
+      segs.forEach(function (s) {
+        var pts = s.filter(function (i) { return isNum(opts.lo[i]) && isNum(opts.hi[i]); });
+        if (!pts.length) { return; }
+        var w = pts.length === 1 ? 3 : 0;
+        var d = pts.map(function (i, k) { return (k ? "L" : "M") + (X(i) - w) + "," + Y(opts.hi[i]); }).join("") +
+          pts.slice().reverse().map(function (i) { return "L" + (X(i) + w) + "," + Y(opts.lo[i]); }).join("") + "Z";
+        if (w) { d = "M" + (X(pts[0]) - w) + "," + Y(opts.hi[pts[0]]) + "L" + (X(pts[0]) + w) + "," + Y(opts.hi[pts[0]]) + "L" + (X(pts[0]) + w) + "," + Y(opts.lo[pts[0]]) + "L" + (X(pts[0]) - w) + "," + Y(opts.lo[pts[0]]) + "Z"; }
+        g.appendChild(svg("path", { "class": "ival", d: d }));
       });
     }
-    var health = document.getElementById("health-filter");
-    health.textContent = "";
-    health.appendChild(el("option", { value: "", text: "any" }));
-    Object.keys(flags).sort().forEach(function (f) { health.appendChild(el("option", { value: f, text: (FLAG_WORDS[f] || f) + " (" + flags[f] + ")" })); });
-    health.appendChild(el("option", { value: "-", text: "no flag" }));
-    var tag = document.getElementById("tag-filter");
-    tag.textContent = "";
-    tag.appendChild(el("option", { value: "", text: "any" }));
-    Object.keys(tags).sort().forEach(function (t) { tag.appendChild(el("option", { value: t, text: t + " (" + tags[t] + ")" })); });
-    document.getElementById("task-filter").value = "";
-    document.getElementById("failing-filter").checked = false;
+    // break markers
+    var lastLabelX = -1e9;
+    brks.forEach(function (b) {
+      var x = (X(b.i - 1) + X(b.i)) / 2, gap = X(b.i) - X(b.i - 1);
+      var word = b.suite && b.judge ? (gap > 110 ? "suite + judge changed" : "suite+judge") : b.suite ? (gap > 90 ? "new suite version" : "suite") : (gap > 80 ? "judge changed" : "judge");
+      g.appendChild(svg("line", { "class": "brk", x1: x, x2: x, y1: padT - 4, y2: padT + ph }));
+      if (!compact && x - lastLabelX > 46) {
+        g.appendChild(svg("text", { "class": "brk-label", x: x, y: padT - 8, "text-anchor": "middle", text: word }));
+        lastLabelX = x;
+      }
+    });
+    // baseline
+    var bi = set.baseline_run_id ? runIndex(set, set.baseline_run_id) : -1;
+    if (bi >= 0) {
+      add(g, [svg("line", { "class": "base-line", x1: X(bi), x2: X(bi), y1: padT, y2: padT + ph })]);
+    }
+    segs.forEach(function (s) {
+      if (s.length > 1) {
+        g.appendChild(svg("path", { "class": "line", d: s.map(function (i, k) { return (k ? "L" : "M") + X(i) + "," + Y(vals[i]); }).join("") }));
+      }
+    });
+    var ai = runIndex(set, S.a), bIdx = runIndex(set, S.b), pi = runIndex(set, S.pick);
+    var r = compact ? (n > 20 ? 1.8 : 2.6) : n > 40 ? 2.5 : 4;
+    for (var j = 0; j < n; j++) {
+      if (!isNum(vals[j]) || (compact && !(segs.some(function (sg) { return sg.length === 1 && sg[0] === j; })))) { continue; }
+      var cls = "pt" + (runs[j].status !== "complete" ? " open" : runs[j].rejudged_from ? " rejudged" : "");
+      g.appendChild(svg("circle", { "class": cls, cx: X(j), cy: Y(vals[j]), r: r }));
+    }
+    [[ai, "BEFORE"], [bIdx, "AFTER"]].forEach(function (m) {
+      if (m[0] < 0 || !isNum(vals[m[0]])) { return; }
+      add(g, [svg("circle", { "class": "ring", cx: X(m[0]), cy: Y(vals[m[0]]), r: r + (compact ? 2 : 3) })]);
+    });
+    if (pi >= 0 && isNum(vals[pi])) { g.appendChild(svg("circle", { "class": "pick-ring", cx: X(pi), cy: Y(vals[pi]), r: r + 6 })); }
+    // x labels: before, after, baseline, first and last, skipping collisions
+    var labels = [];
+    if (ai >= 0) { labels.push([ai, "before", "pair-label"]); }
+    if (bIdx >= 0) { labels.push([bIdx, "after", "pair-label"]); }
+    if (bi >= 0 && bi !== ai && bi !== bIdx) { labels.push([bi, "baseline", "base-label"]); }
+    if (bi >= 0 && (bi === ai || bi === bIdx)) { labels.push([bi, "baseline", "base-label", 1]); }
+    var used = [];
+    (compact ? [] : labels).forEach(function (l) {
+      var x = X(l[0]), row = l[3] ? 1 : 0;
+      if (used.some(function (u) { return u[1] === row && Math.abs(u[0] - x) < 44; })) { row += 1; }
+      if (row > 1) { return; }
+      used.push([x, row]);
+      g.appendChild(svg("text", { "class": l[2], x: Math.max(padL, Math.min(W - padR, x)), y: H - padB + 12 + row * 10, "text-anchor": x < padL + 20 ? "start" : x > W - padR - 20 ? "end" : "middle", text: l[1] }));
+    });
+    // hover and pick layer
+    var cross = svg("line", { "class": "cross", x1: 0, x2: 0, y1: padT, y2: padT + ph, visibility: "hidden" });
+    var hit = svg("rect", { "class": "hit", x: padL - 10, y: 0, width: pw + 20, height: H });
+    add(g, [cross, hit]);
+    var focusI = bIdx >= 0 ? bIdx : n - 1;
+    function nearest(evt) {
+      var box = g.getBoundingClientRect();
+      var px = (evt.clientX - box.left) * (W / box.width);
+      return n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round((px - padL) / pw * (n - 1))));
+    }
+    function show(i) {
+      var x = X(i);
+      cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+      var box = g.getBoundingClientRect(), sx = box.width / W;
+      var yv = isNum(vals[i]) ? Y(vals[i]) : padT;
+      showPop(g, opts.tip(i), { left: box.left + x * sx, top: box.top + yv * (box.height / H) - 6, width: 0, bottom: box.top + yv * (box.height / H) + 6 });
+    }
+    function hide() { cross.setAttribute("visibility", "hidden"); hidePop(); }
+    hit.addEventListener("pointermove", function (e) { show(nearest(e)); });
+    hit.addEventListener("pointerleave", hide);
+    hit.addEventListener("click", function (e) { pickRun(runs[nearest(e)].run_id); });
+    g.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { focusI = Math.max(0, Math.min(n - 1, focusI + (e.key === "ArrowRight" ? 1 : -1))); show(focusI); e.preventDefault(); }
+      else if (e.key === "Enter" || e.key === " ") { pickRun(runs[focusI].run_id); e.preventDefault(); }
+    });
+    g.addEventListener("focus", function () { show(focusI); });
+    g.addEventListener("blur", hide);
+    host.appendChild(g);
   }
-  function gridCell(taskId, run, cell) {
-    if (!cell) { return el("span", { "class": "cell none", title: taskId + " was not in eval run " + run.run_id }, [el("span", { "class": "t", text: "\u2013" })]); }
-    var tip = taskId + " in " + run.run_id + ": " + of(cell.passed, cell.graded) + " graded trials passed, " +
-      plural(cell.errors, "trial") + " with no verdict";
-    if (cell.graded === 0) { return el("span", { "class": "cell erronly", title: tip }, [el("span", { "class": "t", text: "?" })]); }
-    var total = cell.graded + cell.errors, failed = cell.graded - cell.passed;
-    return el("span", { "class": "cell", title: tip }, [
-      el("span", { "class": "t" }, [cell.passed + "/" + cell.graded, cell.errors ? el("span", { "class": "errmark", text: "!" }) : null]),
-      el("span", { "class": "bar" }, [
-        el("span", { "class": "p", style: "width:" + cell.passed / total * 100 + "%" }),
-        el("span", { "class": "f", style: "width:" + failed / total * 100 + "%" }),
-        el("span", { "class": "e", style: "width:" + cell.errors / total * 100 + "%" })
-      ])
+  function pickRun(id) {
+    var set = currentSet();
+    if (!S.pick) { S.pick = id; render(); return; }
+    if (S.pick === id) { S.pick = null; render(); return; }
+    var i = runIndex(set, S.pick), j = runIndex(set, id);
+    choosePair(i < j ? S.pick : id, i < j ? id : S.pick);
+  }
+  function tipRows(run, rows) {
+    return [el("div", { "class": "pr" }, [el("span", { "class": "mono", text: run.run_id }), el("span", { "class": "pl", text: when(run.started_at) })])].concat(rows).concat([
+      el("div", { "class": "pl", text: [run.agent_label, run.status !== "complete" ? run.status : null, run.rejudged_from ? "judge changed from " + run.rejudged_from : null].filter(Boolean).join(" \u00b7 ") })
     ]);
   }
-  function drawGrid() {
-    var set = currentSet();
-    if (!set || !set.grid.task_ids.length) {
-      fill("task-count", []);
-      fill("grid", [empty("No task in the everyday part or the regression eval of this suite.")]);
-      fill("task-detail", []);
-      return;
-    }
-    var text = document.getElementById("task-filter").value.trim().toLowerCase();
-    var flag = document.getElementById("health-filter").value;
-    var tag = document.getElementById("tag-filter").value;
-    var failing = document.getElementById("failing-filter").checked;
-    var latest = latestComplete(set);
-    var latestCells = latest ? set.grid.cells[latest.run_id] || {} : {};
-    var ids = set.grid.task_ids.filter(function (id) {
-      var flags = set.grid.health[id] || [];
-      if (text && id.toLowerCase().indexOf(text) < 0) { return false; }
-      if (flag === "-" ? flags.length : flag && flags.indexOf(flag) < 0) { return false; }
-      if (tag && (set.grid.tags[id] || []).indexOf(tag) < 0) { return false; }
-      if (failing) { var c = latestCells[id]; if (!c || c.graded === 0 || c.passed === c.graded) { return false; } }
-      return true;
-    });
-    var countText = "Showing " + of(ids.length, plural(set.grid.task_ids.length, "task")) + ".";
-    if (failing) { countText += latest ? " Failing means at least one graded trial failed in " + latest.run_id + "." : " There is no complete eval run, so no task is failing in it."; }
-    document.getElementById("task-count").textContent = countText;
-    if (!set.runs.length) { fill("grid", [empty("No eval run yet in this suite.")]); drawTaskDetail(set); return; }
-    if (!ids.length) { fill("grid", [empty("No task matches these filters.")]); drawTaskDetail(set); return; }
-    var head = [th("Task"), th("Health"), th("Tags")].concat(set.runs.map(function (run) {
-      return el("th", { "class": "runhead", title: runLabel(run), text: run.run_id });
-    }));
-    var rows = ids.map(function (id) {
-      var pick = function () { state.taskPicked = id; drawGrid(); };
-      return pickable(el("tr", {}, [
-        el("td", { "class": "nowrap" }, [el("button", { type: "button", "class": "linkish", text: id, onclick: pick, "aria-label": "Show task " + id + " across eval runs" })]),
-        el("td", {}, (set.grid.health[id] || []).map(function (f) { return el("span", { "class": "flag", text: FLAG_WORDS[f] || f }); })),
-        el("td", {}, (set.grid.tags[id] || []).map(function (t) { return el("span", { "class": "tag", text: t }); }))
-      ].concat(set.runs.map(function (run) {
-        return el("td", { "class": "gridcell" }, [gridCell(id, run, (set.grid.cells[run.run_id] || {})[id])]);
-      }))), pick, id === state.taskPicked);
-    });
-    fill("grid", [table(head, rows, { style: "width:auto" }, "fit")]);
-    drawTaskDetail(set);
-  }
-  function drawTaskDetail(set) {
-    var id = state.taskPicked;
-    if (!id || set.grid.task_ids.indexOf(id) < 0) {
-      fill("task-detail", [el("p", { "class": "note", text: "Choose a task to see it across eval runs." })]);
-      return;
-    }
-    var rows = set.runs.map(function (run) {
-      var cell = (set.grid.cells[run.run_id] || {})[id];
-      return el("div", { "class": "stackrow" }, [
-        el("div", { "class": "name" }, [code(run.run_id)]),
-        cell ? pfeBar(cell.passed, cell.graded - cell.passed, cell.errors) : el("div", { "class": "muted", text: "not in this eval run" }),
-        cell ? el("div", { "class": "counts", text: of(cell.passed, cell.graded) + " passed, " + plural(cell.errors, "trial") + " with no verdict" }) : null
-      ]);
-    });
-    var flags = set.grid.health[id] || [], tags = set.grid.tags[id] || [];
-    fill("task-detail", [el("div", { "class": "detail" }, [
-      el("h3", {}, ["Task ", code(id)]),
-      el("p", { "class": "note", text: "Health: " + (flags.length ? flags.map(function (f) { return FLAG_WORDS[f] || f; }).join(", ") : "no flag") +
-        ". Tags: " + (tags.length ? tags.join(", ") : "none") + "." })
-    ].concat(rows))]);
-  }
-
-  // ---------------------------------------------------------------- time tab
-  function drawTime() {
-    var set = currentSet();
-    if (!set || !set.runs.length) { fill("time-body", [empty("No eval run yet in this suite.")]); fill("slowest", []); return; }
-    var most = set.runs.reduce(function (m, r) { return Math.max(m, (r.time.agent_ms_total || 0) + (r.time.judge_ms_total || 0)); }, 0);
-    var rows = set.runs.map(function (run) {
-      var t = run.time, a = t.agent_ms_total || 0, j = t.judge_ms_total || 0;
-      var bar = el("div", { "class": "tbar", role: "img", "aria-label": "agent " + secs(t.agent_ms_total) + ", model judge " +
-        (isNum(t.judge_ms_total) ? secs(t.judge_ms_total) : "not recorded") }, most > 0 ? [
-        el("span", { "class": "a", style: "width:" + a / most * 100 + "%" }),
-        el("span", { "class": "j", style: "width:" + j / most * 100 + "%" })
-      ] : []);
-      var judge = isNum(t.judge_ms_total) ? secs(t.judge_ms_total) + " (" + of(t.judge_reported, run.graded) + " trials)" : "not recorded";
-      return el("tr", {}, [
-        td(code(run.run_id)), td(isNum(run.wall_seconds) ? run.wall_seconds.toFixed(1) + " s" : "n/a"),
-        el("td", {}, [bar, el("div", { "class": "ratetext", text: "agent " + (isNum(t.agent_ms_total) ? secs(t.agent_ms_total) : "not recorded") + ", model judge " + judge })]),
-        td(isNum(t.agent_ms_total) ? secs(t.agent_ms_total) : "not recorded"),
-        td(isNum(t.agent_ms_median) ? secs(t.agent_ms_median) : "\u2013"), td(isNum(t.agent_ms_max) ? secs(t.agent_ms_max) : "\u2013"),
-        td(judge), td(dec(run.cost_usd_total, 4))
-      ]);
-    });
-    fill("time-body", [table(["Eval run", "Wall time", "Agent and model judge", "Agent total", "Agent median", "Agent max", "Model judge total", "Cost (USD)"]
-      .map(function (hd, i) { return th(hd, i === 0 || i === 2 ? null : "num"); }), rows)]);
-    drawSlowest(set);
-  }
-  function drawSlowest(set) {
-    var withSlow = set.runs.filter(function (r) { return r.time.slowest.length; });
-    if (!state.slowRun || !runById(set, state.slowRun)) {
-      state.slowRun = (withSlow.length ? withSlow[withSlow.length - 1] : set.runs[set.runs.length - 1]).run_id;
-    }
-    var select = el("select", { id: "slow-run", "aria-label": "Eval run for the slowest tasks" }, set.runs.map(function (r) {
-      return el("option", { value: r.run_id, text: runLabel(r) });
-    }));
-    select.value = state.slowRun;
-    select.addEventListener("change", function () { state.slowRun = select.value; drawSlowest(set); });
-    var run = runById(set, state.slowRun);
-    var slow = run.time.slowest;
-    var top = slow.length ? slow[0].agent_ms_mean : 0;
-    fill("slowest", [
-      el("h3", { text: "Slowest tasks by mean agent time" }),
-      el("div", { "class": "compare-pick" }, [el("label", {}, [el("b", { text: "Eval run" }), select])]),
-      slow.length ? el("div", {}, slow.map(function (s) {
-        return el("div", { "class": "slow" }, [
-          el("div", { "class": "name" }, [code(s.task_id)]),
-          el("div", {}, [el("div", { "class": "bar", style: "width:" + (top > 0 ? s.agent_ms_mean / top * 100 : 0) + "%" })]),
-          el("div", { "class": "ratetext", text: secs(s.agent_ms_mean) })
-        ]);
-      })) : empty("No agent time recorded for tasks that may be named in this eval run.")
+  function card(title, now, nowUnit, delta, wide) {
+    var body = el("div", {});
+    var c = el("div", { "class": "card" + (wide ? " wide" : "") }, [
+      el("div", { "class": "card-head" }, [el("span", { "class": "t-label" + (title === "pass^k" ? " raw" : ""), text: title }),
+        el("span", { "class": "now" }, [delta ? el("span", { "class": "delta", text: delta }) : null, el("span", { "class": "num", text: now }), nowUnit ? el("span", { "class": "unit", text: nowUnit }) : null])]),
+      body
     ]);
+    return { node: c, body: body };
   }
 
-  // ---------------------------------------------------------------- wiring
-  function drawAll() {
-    var set = currentSet();
-    drawSummary();
-    var hasRun = !!(set && latestComplete(set));
-    document.getElementById("setup").hidden = hasRun;
-    ["verdict", "changes", "trust"].forEach(function (id) { document.getElementById(id).hidden = !hasRun; });
-    if (set && hasRun) {
-      var p = drawVerdict(set);
-      drawChanges(set, p);
-      drawTrust(set, p);
-    } else if (set) {
-      drawSetup(set);
+  function drawHistory(set) {
+    var host = $("history-body"), meta = $("history-meta");
+    if (!set || !set.runs.length) { fill(meta, []); fill(host, [emptyBox("No eval run yet", "History fills in as eval runs are added.")]); return; }
+    var runs = set.runs, pr = pairRuns(set), a = pr.a, b = pr.b;
+    var brks = breaksOf(runs);
+    fill(meta, [
+      el("span", { text: plural(runs.length, "eval run") + (brks.length ? " \u00b7 " + plural(brks.length, "break") : "") }),
+      S.pick ? el("span", { "class": "chip accent picking" }, ["picked " + S.pick + " \u00b7 click a second point", el("button", { type: "button", "class": "more", text: "cancel", onclick: function () { S.pick = null; render(); } })]) : null,
+      helpMark("Click two points on any chart to compare those eval runs. Lines break where the suite version or the model judge changed, because the numbers on each side are not comparable.")
+    ]);
+    var legend = el("div", { "class": "legend" }, [
+      el("span", {}, [el("i", { "class": "k-line" }), "eval run value"]),
+      el("span", {}, [el("i", { "class": "k-band" }), "95% interval"]),
+      el("span", {}, [el("i", { "class": "k-noise" }), "noise floor around before"]),
+      el("span", {}, [el("i", { "class": "k-brk" }), "suite or judge changed"]),
+      el("span", {}, [el("i", { "class": "k-open" }), "re-judged or not complete"])
+    ]);
+    var floor = floorFor(set, a);
+    function delta(get, fmt) { return a && b && isNum(get(a)) && isNum(get(b)) ? fmt(get(b) - get(a)) : null; }
+    var specs = [
+      { t: "Pass rate", wide: true, h: 170, get: function (r) { return r.pass_rate; }, rate: true, now: b ? pctText(b.pass_rate).replace("%", "") : "\u2014", unit: "%", d: delta(function (r) { return r.pass_rate; }, function (x) { return sPts(x) + " pts"; }),
+        lo: runs.map(function (r) { return r.interval ? r.interval[0] : null; }), hi: runs.map(function (r) { return r.interval ? r.interval[1] : null; }),
+        band: a && floor && isNum(a.pass_rate) ? { center: a.pass_rate, half: floor.value } : null,
+        tick: function (v) { return Math.round(v * 100) + "%"; },
+        tip: function (r) { return [el("div", { "class": "pv", text: pctText(r.pass_rate) }), el("div", { "class": "pl", text: r.passed + " of " + r.graded + " graded" + (r.interval ? " \u00b7 95% " + f1(r.interval[0]) + "\u2013" + f1(r.interval[1]) + "%" : "") })]; } },
+      { t: "pass^k", get: function (r) { return r.pass_hat_k; }, rate: true, now: b ? pctText(b.pass_hat_k).replace("%", "") : "\u2014", unit: "%", d: delta(function (r) { return r.pass_hat_k; }, function (x) { return sPts(x) + " pts"; }),
+        tick: function (v) { return Math.round(v * 100) + "%"; },
+        tip: function (r) { return [el("div", { "class": "pv", text: pctText(r.pass_hat_k) }), el("div", { "class": "pl", text: "k = " + r.k })]; } },
+      { t: "Trials with no verdict", get: function (r) { return r.errors; }, now: b ? String(b.errors) : "\u2014", d: delta(function (r) { return r.errors; }, function (x) { return signed(x, 0); }),
+        tick: function (v) { return String(Math.round(v)); },
+        tip: function (r) { return [el("div", { "class": "pv", text: String(r.errors) }), el("div", { "class": "pl", text: "of " + (r.graded + r.errors) + " trials" })]; } },
+      { t: "Cost", get: function (r) { return r.cost_usd_total; }, now: b ? money(b.cost_usd_total) : "\u2014", d: delta(function (r) { return r.cost_usd_total; }, function (x) { return (x < 0 ? "\u2212" : "+") + money(Math.abs(x)); }),
+        tick: function (v) { return v === 0 ? "$0" : money(v); },
+        tip: function (r) { return [el("div", { "class": "pv", text: money(r.cost_usd_total) }), el("div", { "class": "pl", text: "total USD reported" })]; } },
+      { t: "Agent time", get: function (r) { return r.time.agent_ms_total; }, now: b ? dur(b.time.agent_ms_total)[0] : "\u2014", unit: b ? dur(b.time.agent_ms_total)[1] : "", d: delta(function (r) { return r.time.agent_ms_total; }, function (x) { return (x < 0 ? "\u2212" : "+") + durText(Math.abs(x)); }),
+        tick: function (v) { return v === 0 ? "0" : durText(v); },
+        tip: function (r) { return [el("div", { "class": "pv", text: durText(r.time.agent_ms_total) }), el("div", { "class": "pl", text: "median " + durText(r.time.agent_ms_median) + " \u00b7 max " + durText(r.time.agent_ms_max) })]; } },
+      { t: "Judge time", get: function (r) { return r.time.judge_ms_total; }, now: b ? dur(b.time.judge_ms_total)[0] : "\u2014", unit: b ? dur(b.time.judge_ms_total)[1] : "", d: delta(function (r) { return r.time.judge_ms_total; }, function (x) { return (x < 0 ? "\u2212" : "+") + durText(Math.abs(x)); }), empty: "no model judge time reported",
+        tick: function (v) { return v === 0 ? "0" : durText(v); },
+        tip: function (r) { return [el("div", { "class": "pv", text: durText(r.time.judge_ms_total) }), el("div", { "class": "pl", text: r.time.judge_reported + " trials reported" })]; } }
+    ];
+    var grid = el("div", { "class": "cards" });
+    fill(host, [legend, grid]);
+    specs.forEach(function (sp) {
+      var c = card(sp.t, sp.now, sp.unit, sp.d, sp.wide);
+      grid.appendChild(c.node);
+      lineChart(c.body, set, {
+        values: runs.map(sp.get), lo: sp.lo, hi: sp.hi, rate: sp.rate, band: sp.band, height: sp.h, label: sp.t, emptyText: sp.empty,
+        tickFmt: sp.tick, tip: function (i) { return tipRows(runs[i], sp.tip(runs[i])); }
+      });
+    });
+    // one line per grader
+    var ids = graderIds(set);
+    var gp = el("div", { "class": "panel" }, [el("div", { "class": "panel-head" }, [el("h3", { text: "Pass rate per grader" }), el("span", { "class": "meta", text: plural(ids.length, "grader") })])]);
+    host.appendChild(gp);
+    if (!ids.length) { gp.appendChild(el("div", { style: "padding:12px" }, [emptyBox("No grader ran", null)])); return; }
+    var tbl = el("table", {}, [el("thead", {}, [el("tr", {}, [th("Grader"), th("Kind"), th("By eval run"), th("Before", "r"), th("After", "r"), th("Change", "r")])])]);
+    var tb = el("tbody");
+    tbl.appendChild(tb);
+    gp.appendChild(el("div", { "class": "scroll" }, [tbl]));
+    ids.forEach(function (g) {
+      var spark = el("td", { style: "width:46%;min-width:200px;padding:2px 10px" });
+      var ra = graderRate(a, g.id), rb = graderRate(b, g.id);
+      tb.appendChild(el("tr", {}, [
+        el("td", { "class": "mono", title: g.id, style: "max-width:240px;overflow:hidden;text-overflow:ellipsis", text: g.id }),
+        el("td", {}, [el("span", { "class": "tag" + (g.kind === "judge" ? " judge" : ""), text: g.kind === "judge" ? "model judge" : kindDetail(g.kind) })]),
+        spark,
+        nCell(ra ? pctText(ra.r) : "\u2014", ra ? ra.p + "/" + ra.n : ""),
+        nCell(rb ? pctText(rb.r) : "\u2014", rb ? rb.p + "/" + rb.n : ""),
+        el("td", { "class": "n" }, [deltaSpan(ra && rb && isNum(ra.r) && isNum(rb.r) ? rb.r - ra.r : null)])
+      ]));
+      g.spark = spark;
+    });
+    ids.forEach(function (g) {
+      lineChart(g.spark, set, {
+        values: runs.map(function (r) { var x = graderRate(r, g.id); return x ? x.r : null; }), rate: true, height: 30, compact: true, label: g.id,
+        tickFmt: function () { return ""; }, emptyText: "",
+        tip: function (i) { var x = graderRate(runs[i], g.id); return tipRows(runs[i], [el("div", { "class": "pv", text: x ? pctText(x.r) : "\u2014" }), el("div", { "class": "pl", text: x ? x.p + " of " + x.n + " \u00b7 " + g.id : "did not run" })]); }
+      });
+    });
+  }
+  function graderIds(set) {
+    var seen = {}, out = [];
+    set.runs.forEach(function (r) { r.checks.forEach(function (c) { if (!seen[c.check_id]) { seen[c.check_id] = true; out.push({ id: c.check_id, kind: c.kind }); } }); });
+    return out.sort(function (x, y) { return (x.kind === "judge") - (y.kind === "judge") || (x.id < y.id ? -1 : 1); });
+  }
+
+  // ================================================================ table helpers
+  function th(text, cls, sortKey, state, onSort) {
+    if (!sortKey) { return el("th", { "class": cls, text: text, scope: "col" }); }
+    var sorted = state.sort === sortKey;
+    return el("th", { "class": cls, scope: "col" }, [el("button", { type: "button", "class": "sort", text: text, "aria-sort": sorted ? (state.dir > 0 ? "ascending" : "descending") : null,
+      onclick: function () { if (sorted) { state.dir = -state.dir; } else { state.sort = sortKey; state.dir = 1; } onSort(); } })]);
+  }
+  function nCell(main, of, cls) { return el("td", { "class": "n" + (cls ? " " + cls : "") }, [main, of ? el("span", { "class": "of", text: " " + of }) : null]); }
+  function deltaSpan(x, unit) {
+    if (!isNum(x)) { return el("span", { "class": "dim", text: "\u2014" }); }
+    return el("span", { "class": "delta", text: sPts(x) + (unit === undefined ? "" : unit) });
+  }
+
+  // ================================================================ tasks
+  function drawTasks(set) {
+    var meta = $("tasks-meta");
+    if (!set) { fill("tasks-tiles", []); fill("task-filters", []); fill("grid", []); fill(meta, []); return; }
+    var ids = set.grid.task_ids, pr = pairRuns(set), a = pr.a, b = pr.b;
+    var p = a && b ? findPair(set, a.run_id, b.run_id) : null;
+    var broken = p ? p.flips.pass_to_fail : [], fixed = p ? p.flips.fail_to_pass : [];
+    var hidden = set.tasks.held_out;
+    fill(meta, [el("span", { text: plural(ids.length, "task") + " shown" + (hidden ? " \u00b7 " + hidden + " held-out not named" : "") + (set.tasks.retired ? " \u00b7 " + set.tasks.retired + " retired" : "") })]);
+    var cells = function (run) { return run ? set.grid.cells[run.run_id] || {} : {}; };
+    var ca = cells(a), cb = cells(b);
+    function fr(c) { return c && c.graded ? c.passed / c.graded : null; }
+    function cellOf(c) { return !c ? "" : c.graded ? c.passed + "/" + c.graded : "no verdict"; }
+    var hc = set.health_counts;
+    fill("tasks-tiles", [el("div", { "class": "tiles four", style: "margin-bottom:12px" }, [
+      tile({ label: "Tasks broken", value: p && p.comparable ? String(p.flip_counts.pass_to_fail) : "\u2014", valueClass: broken.length ? "bad" : null, sub: "pass \u2192 fail" }),
+      tile({ label: "Tasks fixed", value: p && p.comparable ? String(p.flip_counts.fail_to_pass) : "\u2014", valueClass: fixed.length ? "good" : null, sub: "fail \u2192 pass" }),
+      tile({ label: "Always pass", value: String(hc.always_pass), of: [null, activeTasks(set), "tasks"], sub: "cannot show a gain" }),
+      tile({ label: "Always fail", value: String(hc.always_fail), of: [null, activeTasks(set), "tasks"], sub: "cannot show a loss" })
+    ])]);
+
+    // filters
+    var tags = {};
+    ids.forEach(function (id) { (set.grid.tags[id] || []).forEach(function (t) { tags[t] = (tags[t] || 0) + 1; }); });
+    var q = el("input", { type: "search", placeholder: "Filter task id", value: S.tasks.q, "aria-label": "Filter tasks by id" });
+    q.addEventListener("input", function () { S.tasks.q = q.value; drawGrid(); });
+    var flag = el("select", { "aria-label": "Health flag" }, [el("option", { value: "", text: "any health" })].concat(Object.keys(FLAG_WORDS).map(function (f) { return el("option", { value: f, text: FLAG_WORDS[f] + " \u00b7 " + hc[f] }); })));
+    flag.value = S.tasks.flag;
+    flag.addEventListener("change", function () { S.tasks.flag = flag.value; drawGrid(); });
+    var tag = el("select", { "aria-label": "Tag" }, [el("option", { value: "", text: "any tag" })].concat(Object.keys(tags).sort().map(function (t) { return el("option", { value: t, text: t + " \u00b7 " + tags[t] }); })));
+    tag.value = S.tasks.tag;
+    tag.addEventListener("change", function () { S.tasks.tag = tag.value; drawGrid(); });
+    var failing = el("input", { type: "checkbox", checked: S.tasks.failing });
+    failing.addEventListener("change", function () { S.tasks.failing = failing.checked; drawGrid(); });
+    function segBtn(val, label, count) {
+      return el("button", { type: "button", "aria-pressed": S.tasks.flip === val ? "true" : "false", onclick: function () { S.tasks.flip = val; drawTasks(set); } },
+        [label, count !== null ? el("span", { "class": "num", text: String(count) }) : null]);
     }
-    drawRuns();
-    drawCompareSelects();
-    drawCompare();
-    drawTaskFilters();
+    fill("task-filters", [q, flag, tag, el("label", { "class": "toggle" }, [failing, "failing in after"]),
+      el("span", { "class": "seg", role: "group", "aria-label": "Show" }, [segBtn("", "all", ids.length), segBtn("broken", "broken", broken.length), segBtn("fixed", "fixed", fixed.length)])]);
+
+    function drawGrid() {
+      var runs = set.runs, dense = runs.length > 12;
+      var rows = ids.filter(function (id) {
+        if (S.tasks.q && id.toLowerCase().indexOf(S.tasks.q.toLowerCase()) < 0) { return false; }
+        if (S.tasks.flag && (set.grid.health[id] || []).indexOf(S.tasks.flag) < 0) { return false; }
+        if (S.tasks.tag && (set.grid.tags[id] || []).indexOf(S.tasks.tag) < 0) { return false; }
+        if (S.tasks.failing) { var c = cb[id]; if (!c || !c.graded || c.passed === c.graded) { return false; } }
+        if (S.tasks.flip === "broken" && broken.indexOf(id) < 0) { return false; }
+        if (S.tasks.flip === "fixed" && fixed.indexOf(id) < 0) { return false; }
+        return true;
+      });
+      var key = S.tasks.sort, dir = S.tasks.dir;
+      function sv(id) {
+        if (key === "before") { return fr(ca[id]); }
+        if (key === "after") { return fr(cb[id]); }
+        if (key === "change") { var x = fr(ca[id]), y = fr(cb[id]); return isNum(x) && isNum(y) ? y - x : null; }
+        return id;
+      }
+      rows.sort(function (x, y) {
+        var u = sv(x), v = sv(y);
+        if (u === v) { return x < y ? -1 : 1; }
+        if (u === null) { return 1; }
+        if (v === null) { return -1; }
+        return (u < v ? -1 : 1) * dir;
+      });
+      var table = $("grid");
+      table.className = dense ? "dense" : "";
+      var head = el("tr", {}, [
+        th("Task", "idc", "id", S.tasks, drawGrid), th("Health"),
+        th("Before", "r", "before", S.tasks, drawGrid), th("After", "r", "after", S.tasks, drawGrid), th("Change", "r", "change", S.tasks, drawGrid)
+      ].concat(runs.map(function (r) {
+        var pa = r.run_id === S.a || r.run_id === S.b;
+        return el("th", { "class": "cell" + (pa ? " pa" : ""), title: r.run_id + " \u00b7 " + when(r.started_at) }, [el("div", { "class": "vlabel", text: r.run_id === S.a ? "before" : r.run_id === S.b ? "after" : short(r.run_id) })]);
+      })));
+      var body = el("tbody", {}, rows.length ? rows.map(function (id) {
+        var x = fr(ca[id]), y = fr(cb[id]);
+        var mark = broken.indexOf(id) >= 0 ? el("span", { "class": "flipmark bad", text: "\u2193 broken" }) : fixed.indexOf(id) >= 0 ? el("span", { "class": "flipmark good", text: "\u2191 fixed" }) : null;
+        return el("tr", {}, [
+          el("td", { "class": "idc mono", title: id + ((set.grid.tags[id] || []).length ? " \u00b7 " + set.grid.tags[id].join(", ") : "") }, [id]),
+          el("td", {}, (set.grid.health[id] || []).map(function (f) { return el("span", { "class": "tag", text: FLAG_WORDS[f] || f }); })),
+          nCell(isNum(x) ? f1(x) + "%" : "\u2014", cellOf(ca[id])),
+          nCell(isNum(y) ? f1(y) + "%" : "\u2014", cellOf(cb[id])),
+          el("td", { "class": "n" }, [mark || deltaSpan(isNum(x) && isNum(y) ? y - x : null)])
+        ].concat(runs.map(function (r) {
+          var c = (set.grid.cells[r.run_id] || {})[id];
+          var cls = !c ? "nr" : !c.graded ? "err" : c.passed === c.graded ? "p1" : c.passed === 0 ? "p0" : "pm";
+          var text = !c ? "\u00b7" : !c.graded ? "\u2014" : c.passed + "/" + c.graded;
+          var label = r.run_id + ": " + (!c ? "not run" : c.passed + " of " + c.graded + " passed" + (c.errors ? ", " + c.errors + " no verdict" : ""));
+          var pa = r.run_id === S.a || r.run_id === S.b;
+          return el("td", { "class": "cell" + (pa ? " pa" : "") }, [el("span", { "class": "c " + cls, title: label, "aria-label": label, text: dense ? "" : text })]);
+        })));
+      }) : [el("tr", {}, [el("td", { colspan: String(5 + runs.length) }, [emptyBox(ids.length ? "No task matches" : "No task to show", ids.length ? "Clear a filter to see more." : (set.tasks.held_out ? "Only held-out tasks: they are never named." : "Add tasks to the suite."))])])]);
+      fill(table, [el("thead", {}, [head]), body]);
+    }
     drawGrid();
-    drawTime();
   }
-  document.title = data.title;
-  document.getElementById("page-title").textContent = data.title;
-  var runCount = data.sets.reduce(function (n, s) { return n + s.runs.length; }, 0);
-  document.getElementById("page-meta").textContent = "Written " + when(data.generated_at) + " from " +
-    plural(agents.length, "agent") + ", " + plural(data.sets.length, "suite") + " and " + plural(runCount, "eval run") + ".";
 
-  var agentPicker = document.getElementById("agent-picker");
-  agents.forEach(function (agent, index) { agentPicker.appendChild(el("option", { value: String(index), text: agent.name })); });
-  agentPicker.disabled = agents.length < 2;
-  agentPicker.addEventListener("change", function () { chooseAgent(Number(agentPicker.value), null, true); });
-  document.getElementById("set-picker").addEventListener("change", function () { chooseSet(document.getElementById("set-picker").value, true); });
-  ["run-a", "run-b"].forEach(function (id) { document.getElementById(id).addEventListener("change", drawCompare); });
-  document.getElementById("task-filter").addEventListener("input", drawGrid);
-  ["health-filter", "tag-filter", "failing-filter"].forEach(function (id) { document.getElementById(id).addEventListener("change", drawGrid); });
-  document.getElementById("details").addEventListener("toggle", writeHash);
-
-  TABS.forEach(function (tab, index) {
-    var button = document.getElementById("tab-" + tab);
-    button.addEventListener("click", function () { goTab(tab, false); });
-    button.addEventListener("keydown", function (event) {
-      var next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[event.key];
-      if (next === undefined) { return; }
-      event.preventDefault();
-      goTab(TABS[(next + TABS.length) % TABS.length], true);
+  // ================================================================ graders
+  function drawGraders(set) {
+    var host = $("graders-body"), meta = $("graders-meta");
+    if (!set || !set.runs.length) { fill(meta, []); fill(host, [emptyBox("No eval run yet", "Graders show once an eval run has graded trials.")]); return; }
+    var pr = pairRuns(set), a = pr.a, b = pr.b;
+    var ids = graderIds(set);
+    var code = ids.filter(function (g) { return g.kind !== "judge"; }), judges = ids.filter(function (g) { return g.kind === "judge"; });
+    var ag = set.agreement;
+    var unpinned = b ? set.warnings.some(function (w) { return w.code === "judge_unpinned" && w.run_id === b.run_id; }) : false;
+    fill(meta, [el("span", { text: a && b ? a.run_id + " \u2192 " + b.run_id : b ? b.run_id : "" })]);
+    var tiles = el("div", { "class": "tiles four", style: "margin-bottom:12px" }, [
+      tile({ label: "Code graders", value: String(code.length), sub: "rules on the reply or tool calls" }),
+      tile({ label: "Model judges", value: String(judges.length), sub: b && b.judge_identity ? "judge " + short(b.judge_identity) + " in after" : "no model judge in after" }),
+      tile({ label: "Judge pinned", value: !b || !b.judge_identity ? "\u2014" : unpinned ? "No" : "Yes", word: !!(b && b.judge_identity), valueClass: b && b.judge_identity && unpinned ? "bad" : null,
+        sub: b && b.judge_identity ? "in " + b.run_id : "no model judge", help: "A pinned model judge has a lock file naming the provider, model, version, prompt and settings, so a re-run grades the same way." }),
+      tile({ label: "Agreement with humans", value: ag && ag.labelled ? f1(ag.agree / ag.labelled) : "\u2014", unit: ag && ag.labelled ? "%" : "", of: ag ? [ag.agree, ag.labelled, ""] : null,
+        sub: ag ? (ag.stale ? ag.stale + " stale \u00b7 " : "") + ag.run_id : "no human labels", help: "Graders against human labels on the latest complete eval run, summed over graders." })
+    ]);
+    function graderTable(title, list, judge) {
+      var panel = el("div", { "class": "panel" }, [el("div", { "class": "panel-head" }, [el("h3", { text: title }), el("span", { "class": "meta", text: String(list.length) }),
+        judge && b && b.judge_identity ? el("span", { "class": "right" }, [el("span", { "class": "chip judge" }, ["judge", el("code", { text: short(b.judge_identity) })]), el("span", { "class": "tag " + (unpinned ? "bad" : "good"), text: unpinned ? "not pinned" : "pinned" })]) : null])]);
+      if (!list.length) { panel.appendChild(el("div", { style: "padding:12px" }, [emptyBox(judge ? "No model judge" : "No code grader", null)])); return panel; }
+      var rows = list.map(function (g) {
+        var ra = graderRate(a, g.id), rb = graderRate(b, g.id);
+        var cb = b ? b.checks.filter(function (c) { return c.check_id === g.id; })[0] : null;
+        return { g: g, ra: ra, rb: rb, d: ra && rb && isNum(ra.r) && isNum(rb.r) ? rb.r - ra.r : null, fails: cb ? cb.failed : null };
+      });
+      rows.sort(function (x, y) { return (isNum(x.d) ? x.d : 9) - (isNum(y.d) ? y.d : 9) || (x.g.id < y.g.id ? -1 : 1); });
+      panel.appendChild(el("div", { "class": "scroll" }, [el("table", {}, [
+        el("thead", {}, [el("tr", {}, [th("Grader"), th("Kind"), th("Before", "r"), th("After", "r"), th("Change", "r"), th("Fails after", "r")])]),
+        el("tbody", {}, rows.map(function (r) {
+          return el("tr", {}, [
+            el("td", { "class": "mono", title: r.g.id, text: r.g.id }),
+            el("td", {}, [el("span", { "class": "tag" + (judge ? " judge" : ""), text: judge ? "model judge" : "code grader \u00b7 " + kindDetail(r.g.kind) })]),
+            nCell(r.ra ? pctText(r.ra.r) : "\u2014", r.ra ? r.ra.p + "/" + r.ra.n : ""),
+            nCell(r.rb ? pctText(r.rb.r) : "\u2014", r.rb ? r.rb.p + "/" + r.rb.n : ""),
+            el("td", { "class": "n" }, [deltaSpan(r.d)]),
+            el("td", { "class": "n", text: r.fails === null ? "\u2014" : String(r.fails) })
+          ]);
+        }))
+      ])]));
+      return panel;
+    }
+    fill(host, [tiles, graderTable("Code graders", code, false), graderTable("Model judges", judges, true), tagPanel(set, a, b)]);
+  }
+  function tagPanel(set, a, b) {
+    var tags = {};
+    set.grid.task_ids.forEach(function (id) { (set.grid.tags[id] || []).forEach(function (t) { (tags[t] = tags[t] || []).push(id); }); });
+    var names = Object.keys(tags).sort();
+    var panel = el("div", { "class": "panel" }, [el("div", { "class": "panel-head" }, [el("h3", { text: "Change by tag" }), el("span", { "class": "meta", text: plural(names.length, "tag") })])]);
+    if (!names.length) { panel.appendChild(el("div", { style: "padding:12px" }, [emptyBox("No tags", "Tasks in this suite carry no tags.")])); return panel; }
+    function sum(run, list) {
+      var cells = run ? set.grid.cells[run.run_id] || {} : {};
+      return list.reduce(function (acc, id) { var c = cells[id]; if (c) { acc.p += c.passed; acc.n += c.graded; } return acc; }, { p: 0, n: 0 });
+    }
+    var rows = names.map(function (t) {
+      var x = sum(a, tags[t]), y = sum(b, tags[t]);
+      var rx = rate(x.p, x.n), ry = rate(y.p, y.n);
+      return { t: t, n: tags[t].length, x: x, y: y, rx: rx, ry: ry, d: isNum(rx) && isNum(ry) ? ry - rx : null };
     });
-  });
-  window.addEventListener("hashchange", applyHash);
+    panel.appendChild(el("div", { "class": "scroll" }, [el("table", {}, [
+      el("thead", {}, [el("tr", {}, [th("Tag"), th("Tasks", "r"), th("Before", "r"), th("After", "r"), th("Change", "r")])]),
+      el("tbody", {}, rows.map(function (r) {
+        return el("tr", {}, [el("td", {}, [el("span", { "class": "tag", text: r.t })]), el("td", { "class": "n", text: String(r.n) }),
+          nCell(pctText(r.rx), a ? r.x.p + "/" + r.x.n : ""), nCell(pctText(r.ry), b ? r.y.p + "/" + r.y.n : ""), el("td", { "class": "n" }, [deltaSpan(r.d)])]);
+      }))
+    ])]));
+    return panel;
+  }
 
-  showTab("runs", false);
-  applyHash();
+  // ================================================================ runs
+  function drawRuns(set) {
+    var meta = $("runs-meta");
+    if (!set || !set.runs.length) {
+      fill(meta, []); fill("summary", [el("tbody", {}, [el("tr", {}, [el("td", {}, [emptyBox("No eval run yet", el("code", { text: "triana-evals run --agent CMD --set DIR" }))])])])]);
+      fill("summary-meta", []); fill("run-detail", []); fill("time", []); $("run-detail").hidden = $("time").hidden = true; return;
+    }
+    $("run-detail").hidden = $("time").hidden = false;
+    var runs = set.runs;
+    var done = complete(set).length;
+    fill(meta, [el("span", { text: plural(runs.length, "eval run") + " \u00b7 " + done + " complete" })]);
+    fill("summary-meta", [el("span", { text: "click a row for its graders and reasons" })]);
+    var st = S.runs;
+    var cols = [
+      ["Eval run", "id", function (r) { return r.run_id; }], ["Started", "started", function (r) { return r.started_at; }],
+      ["Pass rate", "rate", function (r) { return r.pass_rate; }], ["Passed", "passed", function (r) { return r.passed; }],
+      ["No verdict", "errors", function (r) { return r.errors; }], ["pass^k", "hatk", function (r) { return r.pass_hat_k; }],
+      ["k", "k", function (r) { return r.k; }], ["Cost", "cost", function (r) { return r.cost_usd_total; }],
+      ["Agent time", "agent", function (r) { return r.time.agent_ms_total; }], ["Judge time", "judge", function (r) { return r.time.judge_ms_total; }]
+    ];
+    function drawTable() {
+      var col = cols.filter(function (c) { return c[1] === st.sort; })[0] || cols[1];
+      var rows = runs.slice().sort(function (x, y) {
+        var u = col[2](x), v = col[2](y);
+        if (u === v) { return 0; }
+        if (u === null || u === undefined) { return 1; }
+        if (v === null || v === undefined) { return -1; }
+        return (u < v ? -1 : 1) * st.dir;
+      });
+      var head = el("tr", {}, cols.map(function (c, i) { return th(c[0], i > 1 ? "r" : null, c[1], st, drawTable); }).concat([th("Marks")]));
+      var body = el("tbody", {}, rows.map(function (r) {
+        var floor = floorFor(set, r);
+        var marks = [
+          r.run_id === S.a ? el("span", { "class": "tag judge", text: "before" }) : null,
+          r.run_id === S.b ? el("span", { "class": "tag judge", text: "after" }) : null,
+          r.run_id === set.baseline_run_id ? el("span", { "class": "tag good", text: "baseline" }) : null,
+          r.rejudged_from ? el("span", { "class": "tag warnt", title: "Re-graded from " + r.rejudged_from + " with another model judge: the agent replies are the same", text: "judge changed" }) : null,
+          r.status !== "complete" ? el("span", { "class": "tag bad", text: r.status }) : null
+        ].concat(set.warnings.filter(function (w) { return w.run_id === r.run_id && w.code !== "run_incomplete"; }).map(function (w) {
+          return hoverHelp(el("span", { "class": "tag warnt", tabindex: "0", text: w.code === "single_trial" ? "k = 1" : w.code === "high_error_rate" ? "no verdict > 10%" : "judge not pinned" }), warningText(set, w));
+        }));
+        var row = el("tr", { "class": "pickable" + (st.picked === r.run_id ? " sel" : ""), tabindex: "0", "aria-label": "Eval run " + r.run_id }, [
+          el("td", { "class": "mono" }, [r.run_id, el("span", { "class": "of-s", text: " " + r.agent_label })]),
+          el("td", { "class": "dim", text: when(r.started_at) }),
+          nCell(pctText(r.pass_rate), r.interval ? f1(r.interval[0]) + "\u2013" + f1(r.interval[1]) + (floor ? " \u00b1" + f1(floor.value) : "") : ""),
+          nCell(String(r.passed), "of " + r.graded),
+          nCell(String(r.errors), r.errors ? "of " + (r.graded + r.errors) : ""),
+          nCell(pctText(r.pass_hat_k)), nCell(String(r.k)), nCell(money(r.cost_usd_total)),
+          nCell(durText(r.time.agent_ms_total)), nCell(durText(r.time.judge_ms_total)),
+          el("td", { "class": "marks" }, marks)
+        ]);
+        function pickRow() { st.picked = r.run_id; drawTable(); drawRunDetail(set); drawTime(set); }
+        row.addEventListener("click", pickRow);
+        row.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { pickRow(); e.preventDefault(); } });
+        return row;
+      }));
+      fill("summary", [el("thead", {}, [head]), body]);
+    }
+    drawTable();
+    drawRunDetail(set);
+    drawTime(set);
+  }
+  function detailRun(set) { return runById(set, S.runs.picked) || pairRuns(set).b || set.runs[set.runs.length - 1]; }
+  function drawRunDetail(set) {
+    var r = detailRun(set);
+    var reasons = Object.keys(r.error_reasons).sort(function (x, y) { return r.error_reasons[y] - r.error_reasons[x]; });
+    var panel = $("run-detail");
+    var gr = r.checks.slice().sort(function (x, y) { return (rate(x.passed, x.passed + x.failed) || 0) - (rate(y.passed, y.passed + y.failed) || 0); });
+    fill(panel, [
+      el("div", { "class": "panel-head" }, [el("h3", { text: "Graders in eval run" }), el("code", { text: r.run_id }),
+        r.rejudged_from ? el("span", { "class": "tag warnt", text: "judge changed \u00b7 from " + r.rejudged_from }) : null,
+        el("span", { "class": "right meta", text: when(r.started_at, true) })]),
+      el("div", { style: "padding:10px 12px 4px" }, [el("div", { "class": "tiles", style: "grid-template-columns:repeat(3,minmax(0,1fr))" }, [
+        tile({ label: "Pass rate", value: isNum(r.pass_rate) ? f1(r.pass_rate) : "\u2014", unit: isNum(r.pass_rate) ? "%" : "", of: [r.passed, r.graded, ""] }),
+        tile({ label: "No verdict", value: String(r.errors), of: [null, r.graded + r.errors, "trials"], sub: reasons.length ? reasons.map(function (k) { return k.replace(/_/g, " ") + " \u00d7" + r.error_reasons[k]; }).join(" \u00b7 ") : "none" }),
+        tile({ label: "Wall time", value: dur(r.wall_seconds === null ? null : r.wall_seconds * 1000)[0], unit: dur(r.wall_seconds === null ? null : r.wall_seconds * 1000)[1], sub: money(r.cost_usd_total) + " reported" })
+      ])]),
+      gr.length ? el("div", { "class": "scroll", style: "max-height:340px" }, [el("table", {}, [
+        el("thead", {}, [el("tr", {}, [th("Grader"), th("Kind"), th("Pass", "r"), th("Passed", "r"), th("Failed", "r")])]),
+        el("tbody", {}, gr.map(function (c) {
+          var n = c.passed + c.failed, x = rate(c.passed, n);
+          return el("tr", {}, [el("td", { "class": "mono", title: c.check_id, style: "max-width:220px;overflow:hidden;text-overflow:ellipsis", text: c.check_id }),
+            el("td", {}, [el("span", { "class": "tag" + (c.kind === "judge" ? " judge" : ""), text: c.kind === "judge" ? "model judge" : kindDetail(c.kind) })]),
+            el("td", { "class": "n" }, [el("span", { "class": "minibar", style: "margin-right:8px" }, [el("span", { style: "width:" + (x || 0) * 100 + "%" })]), pctText(x)]),
+            el("td", { "class": "n", text: String(c.passed) }), el("td", { "class": "n", text: String(c.failed) })]);
+        }))
+      ])]) : el("div", { style: "padding:12px" }, [emptyBox("No grader counted", "Only graders of tasks that are not held out are listed.")])
+    ]);
+  }
+  function drawTime(set) {
+    var host = $("time");
+    var runs = set.runs;
+    var maxMs = Math.max.apply(null, runs.map(function (r) { return (r.time.agent_ms_total || 0) + (r.time.judge_ms_total || 0); }).concat([1]));
+    var r = detailRun(set);
+    var anyJudge = runs.some(function (x) { return isNum(x.time.judge_ms_total); });
+    fill(host, [
+      el("div", { "class": "panel-head" }, [el("h3", { text: "Time and cost" }), el("span", { "class": "meta", text: "per eval run" })]),
+      el("div", { style: "padding:10px 12px 0" }, [el("div", { "class": "legend" }, [el("span", {}, [el("i", { "class": "k-agent" }), "agent time"]), anyJudge ? el("span", {}, [el("i", { "class": "k-judge" }), "judge time"]) : el("span", { text: "no judge time reported" })])]),
+      el("div", { "class": "scroll", style: "max-height:360px" }, [el("table", {}, [
+        el("thead", {}, [el("tr", {}, [th("Eval run"), th("Agent + judge"), th("Agent", "r"), th("Judge", "r"), th("Wall", "r"), th("Cost", "r")])]),
+        el("tbody", {}, runs.map(function (x) {
+          var am = x.time.agent_ms_total || 0, jm = x.time.judge_ms_total || 0;
+          var bar = el("div", { "class": "tbar", role: "img", "aria-label": "agent " + durText(x.time.agent_ms_total) + ", judge " + durText(x.time.judge_ms_total) }, [
+            am ? el("span", { "class": "a", style: "width:" + am / maxMs * 100 + "%" }) : null, jm ? el("span", { "class": "j", style: "width:" + jm / maxMs * 100 + "%" }) : null]);
+          return el("tr", { "class": x.run_id === r.run_id ? "sel" : "" }, [el("td", { "class": "mono", text: x.run_id }), el("td", { style: "width:40%" }, [bar]),
+            nCell(durText(x.time.agent_ms_total)), nCell(durText(x.time.judge_ms_total)), nCell(x.wall_seconds === null ? "\u2014" : durText(x.wall_seconds * 1000)), nCell(money(x.cost_usd_total))]);
+        }))
+      ])]),
+      el("div", { "class": "panel-head", style: "border-top:1px solid var(--line)" }, [el("h3", { text: "Slowest tasks" }), el("code", { text: r.run_id }), el("span", { "class": "meta", text: "mean agent time per trial" })]),
+      r.time.slowest.length ? el("table", {}, [el("tbody", {}, r.time.slowest.map(function (s) {
+        var top = r.time.slowest[0].agent_ms_mean || 1;
+        return el("tr", {}, [el("td", { "class": "mono", text: s.task_id }), el("td", { style: "width:40%" }, [el("div", { "class": "tbar" }, [el("span", { "class": "a", style: "width:" + (s.agent_ms_mean || 0) / top * 100 + "%" })])]), nCell(durText(s.agent_ms_mean))]);
+      }))]) : el("div", { style: "padding:12px" }, [emptyBox("No agent time reported", null)])
+    ]);
+  }
+
+  // ================================================================ navigation, keys, refresh
+  function goView(name) { S.view = name; render(); window.scrollTo(0, 0); }
+  VIEWS.forEach(function (v) { $("nav-" + v).addEventListener("click", function () { goView(v); }); });
+  $("agent-picker").addEventListener("change", function (e) { chooseAgent(Number(e.target.value), undefined, null); });
+  $("set-picker").addEventListener("change", function (e) { chooseSet(e.target.value, null); });
+  $("run-a").addEventListener("change", function (e) { choosePair(e.target.value, S.b); });
+  $("run-b").addEventListener("change", function (e) { choosePair(S.a, e.target.value); });
+  $("swap").addEventListener("click", function () { choosePair(S.b, S.a); });
+  $("refresh").addEventListener("click", function () { refresh(false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) { return; }
+    var t = e.target.tagName;
+    if (t === "INPUT" || t === "SELECT" || t === "TEXTAREA") { return; }
+    var n = Number(e.key);
+    if (n >= 1 && n <= 5) { goView(VIEWS[n - 1]); $("nav-" + VIEWS[n - 1]).focus(); }
+    else if ((e.key === "r" || e.key === "R") && S.mode === "live") { refresh(false); }
+    else if (e.key === "Escape") { if (S.pick) { S.pick = null; render(); } hidePop(); }
+  });
+  var resizeTimer = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { if (S.data && S.view === "history") { render(); } }, 120);
+  });
+  window.addEventListener("hashchange", function () { if (S.data) { applyHash(); } });
+
+  function setSource() {
+    var live = S.mode === "live";
+    $("source-dot").className = "dot" + (live ? " live" : "");
+    fill("source-text", [live ? "live \u00b7 " + (S.fetchedAt ? S.fetchedAt.toLocaleTimeString() : "") : "snapshot \u00b7 " + when(S.data && S.data.generated_at, true)]);
+    $("refresh").hidden = !live;
+    $("title-text").textContent = S.data ? S.data.title : "";
+    if (S.data) { document.title = S.data.title; }
+  }
+  function useData(data) {
+    S.data = data;
+    agents = data.agents && data.agents.length ? data.agents : data.sets.map(function (s) { return { name: s.name, sets: [s.name] }; });
+    fill("agent-picker", agents.map(function (a, i) { return el("option", { value: String(i), text: a.name }); }));
+    setSource();
+  }
+  function refresh(initial) {
+    var btn = $("refresh");
+    btn.classList.add("busy"); $("content").classList.add("stale");
+    var keep = { agent: agents[S.agent] && agents[S.agent].name, suite: currentSet() && currentSet().name, a: S.a, b: S.b };
+    return fetch("api/data", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) { return r.json().then(function (body) { throw new Error(body.error || ("status " + r.status)); }, function () { throw new Error("status " + r.status); }); }
+      return r.json();
+    }).then(function (data) {
+      S.mode = "live"; S.fetchedAt = new Date();
+      useData(data);
+      if (initial) { return; }
+      var ai = agents.map(function (a) { return a.name; }).indexOf(keep.agent);
+      chooseAgent(ai >= 0 ? ai : 0, keep.suite, keep.b ? { a: keep.a, b: keep.b } : null);
+    }).catch(function (err) {
+      if (!S.data) {
+        fill("loading", [emptyBox("No data", el("span", {}, ["Could not load api/data (" + err.message + "). Open this page from ", el("code", { text: "triana-evals app" }), " or rebuild it with ", el("code", { text: "triana-evals dashboard" }), "."]))]);
+      } else {
+        fill("source-text", ["refresh failed: " + err.message]);
+      }
+    }).then(function () { btn.classList.remove("busy"); $("content").classList.remove("stale"); });
+  }
+
+  var raw = $("triana-evals-data").textContent.trim();
+  if (raw) {
+    S.mode = "snapshot";
+    useData(JSON.parse(raw));
+    applyHash();
+  } else {
+    S.mode = "live";
+    refresh(true).then(function () { if (S.data) { applyHash(); } });
+  }
 })();
 </script>
 </body>

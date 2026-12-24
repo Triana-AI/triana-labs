@@ -375,6 +375,37 @@ class GradedFile(Model):
     judge: SocketRef | None = None
 
 
+class WorkspaceSuite(Model):
+    name: str
+    dir: str = Field(min_length=1)
+
+
+class WorkspaceAgent(Model):
+    name: str
+    suites: list[WorkspaceSuite] = Field(min_length=1)
+
+
+class WorkspaceFile(Model):
+    """The `--config` file of `dashboard` and `app` (SPEC section 16.1). Names are checked for
+    blanks and clashes by the caller, after stripping."""
+
+    schema_: Schema = Field(alias="schema")
+    title: str | None = None
+    agents: list[WorkspaceAgent] = Field(min_length=1)
+
+
+class CoverageCategory(Model):
+    name: str = Field(min_length=1)
+    tags: list[str]
+
+
+class CoverageFile(Model):
+    """`coverage.json` (SPEC section 16.3): what a suite is meant to cover, as tag groups."""
+
+    schema_: Schema = Field(alias="schema")
+    categories: list[CoverageCategory]
+
+
 M = TypeVar("M", bound=Model)
 
 
