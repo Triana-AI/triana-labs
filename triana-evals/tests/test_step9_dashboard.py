@@ -172,7 +172,7 @@ def test_data_element_appears_once_and_sections_exist(
 
 def test_top_level_fields(built: tuple[Path, dict[str, Any]]) -> None:
     data = built[1]
-    assert set(data) == {"schema", "title", "generated_at", "sets"}
+    assert set(data) == {"schema", "title", "generated_at", "sets", "agents"}
     assert data["schema"] == "triana-evals/1"
     assert data["title"] == "My title"
     parse_time(data["generated_at"])

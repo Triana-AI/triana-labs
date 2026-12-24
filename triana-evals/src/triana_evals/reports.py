@@ -41,3 +41,29 @@ def health_report(set_dir: Path) -> dict[str, Any]:
     ]
     active = {task.id: task.split for task in tasks if task.status == "active"}
     return {"set_version": version, "runs": len(runs), "tasks": metrics.task_health(active, runs)}
+
+
+def label_rows(set_dir: Path) -> list[tuple[str, str, str, bool]]:
+    """Every label as (target, check id, human grade, stale), in file order, for
+    `metrics.agreement`. A label is stale when its check has changed since it was written."""
+    tasks = store.load_tasks(set_dir)
+    return [
+        (
+            store.canonical_target(label.target),
+            label.check_id,
+            label.grade,
+            label.check_sha is not None
+            and label.check_sha != store.label_check_sha(tasks, label.target, label.check_id),
+        )
+        for label in store.load_labels(set_dir)
+    ]
+
+
+def run_results(run: RunData) -> dict[tuple[str, str], str]:
+    """Each check result of a run by (trial target, check id), as `agree --run` compares them."""
+    results: dict[tuple[str, str], str] = {}
+    for row in run.trials:
+        target = f"{row.run_id}/{row.task_id}/{row.trial}"
+        for result in row.checks:
+            results[(target, result.id)] = result.result
+    return results

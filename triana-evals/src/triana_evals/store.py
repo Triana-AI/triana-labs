@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from triana_evals.formats import (
     SCHEMA,
+    BaselineFile,
     ChangelogAction,
     ChangelogLine,
     Check,
@@ -40,6 +41,7 @@ from triana_evals.formats import (
 CHANGELOG = "CHANGELOG.jsonl"
 NOISE_FLOOR = "noise_floor.json"
 LABELS = "labels.jsonl"
+BASELINE = "baseline.json"
 
 
 def utc_now() -> str:
@@ -313,6 +315,26 @@ def save_noise_floor(set_dir: Path, key: str, entry: NoiseFloorEntry) -> bool:
     set_dir.mkdir(parents=True, exist_ok=True)
     write_atomic(set_dir / NOISE_FLOOR, file_json(to_data(updated)))
     return replaced
+
+
+def load_baseline(set_dir: Path) -> BaselineFile | None:
+    """The baseline mark of SPEC section 15.2; a missing file is no mark."""
+    path = set_dir / BASELINE
+    if not path.exists():
+        return None
+    return parse_model(BaselineFile, read_json_object(path), str(path))
+
+
+def save_baseline(set_dir: Path, run_id: str) -> BaselineFile:
+    """Mark `run_id` as the baseline, replacing an earlier mark. The caller checks the run."""
+    mark = BaselineFile(schema=SCHEMA, run_id=run_id, marked_at=utc_now())
+    write_atomic(set_dir / BASELINE, file_json(to_data(mark)))
+    return mark
+
+
+def clear_baseline(set_dir: Path) -> None:
+    """Delete the mark; no mark is not an error."""
+    (set_dir / BASELINE).unlink(missing_ok=True)
 
 
 def check_sha(check: Check) -> str:

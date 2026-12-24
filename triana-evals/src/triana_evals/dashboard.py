@@ -1,4 +1,4 @@
-"""`dashboard` (SPEC sections 13.1 and 14): one self-contained HTML page over one or more eval sets.
+"""`dashboard` (SPEC sections 13.1, 14 and 15): one self-contained HTML page over eval suites.
 
 The page (`dashboard.html`) holds its data once, as JSON, and its inline script only reads and
 draws that data: every number is computed here, comparisons and health flags by the same code as
@@ -24,26 +24,35 @@ from triana_evals.metrics import RunData
 DEFAULT_TITLE: Final = "triana-evals dashboard"
 GRID_SPLITS: Final = ("tune", "regression")
 FLIP_KINDS: Final = ("pass_to_fail", "fail_to_pass")
+AGREE_KEYS: Final = ("labelled", "agree", "stale")
+HEALTH_FLAGS: Final = ("always_pass", "always_fail", "half_pass", "never_run")
 
 
 @dataclass(frozen=True)
 class SetSource:
     name: str
     directory: Path
+    agent: str
 
 
 def parse_source(text: str) -> SetSource:
-    """`DIR` or `NAME=DIR`. A `=` counts as the separator only when no path separator comes
-    before it, so a directory whose own name holds `=` can still be given as a path."""
-    name, sep, rest = text.partition("=")
-    if sep and "/" not in name:
-        if not name or not rest:
-            raise InputError(f"--set {text!r}: expected DIR or NAME=DIR")
-        return SetSource(name, Path(rest))
+    """`DIR`, `NAME=DIR` or `AGENT/NAME=DIR` (SPEC section 15.1). The part before the first `=`
+    is split at its first `/` into agent and display name, both stripped; with no `/` the agent
+    is the display name. With no `=` the whole value is the directory."""
     if not text:
         raise InputError("--set must not be empty")
-    path = Path(text)
-    return SetSource(path.resolve().name, path)
+    head, sep, rest = text.partition("=")
+    if not sep:
+        path = Path(text)
+        name = path.resolve().name
+        return SetSource(name, path, name)
+    agent, slash, name = head.partition("/")
+    agent, name = agent.strip(), name.strip()
+    if not slash:
+        name = agent
+    if not agent or not name or not rest:
+        raise InputError(f"--set {text!r}: expected DIR, NAME=DIR or AGENT/NAME=DIR")
+    return SetSource(name, Path(rest), agent)
 
 
 def parse_sources(values: list[str]) -> list[SetSource]:
@@ -53,13 +62,21 @@ def parse_sources(values: list[str]) -> list[SetSource]:
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
         raise InputError(
-            f"two sets have the display name {', '.join(map(repr, duplicates))}; "
+            f"two suites have the display name {', '.join(map(repr, duplicates))}; "
             "give each a different NAME=DIR"
         )
     for source in sources:
         if not source.directory.is_dir():
-            raise InputError(f"{source.directory}: no such set directory")
+            raise InputError(f"{source.directory}: no such suite directory")
     return sources
+
+
+def agents(sources: list[SetSource]) -> list[dict[str, Any]]:
+    """Agents in first-seen order, each with its display names in command order."""
+    found: dict[str, list[str]] = {}
+    for source in sources:
+        found.setdefault(source.agent, []).append(source.name)
+    return [{"name": agent, "sets": names} for agent, names in found.items()]
 
 
 def build_data(sources: list[SetSource], title: str) -> dict[str, Any]:
@@ -67,6 +84,7 @@ def build_data(sources: list[SetSource], title: str) -> dict[str, Any]:
         "schema": SCHEMA,
         "title": title,
         "generated_at": store.utc_now(),
+        "agents": agents(sources),
         "sets": [set_data(source) for source in sources],
     }
 
@@ -94,10 +112,21 @@ def set_data(source: SetSource) -> dict[str, Any]:
         key=lambda run: (run.manifest.started_at, run.manifest.run_id),
     )
     floors = store.load_noise_floor(source.directory).entries
-    health = {row["id"]: row["flags"] for row in reports.health_report(source.directory)["tasks"]}
-    run_rows = [run_data(run, in_grid, named, kinds) for run in runs]
+    health_rows = reports.health_report(source.directory)["tasks"]
+    health = {row["id"]: row["flags"] for row in health_rows}
+    splits = reports.task_splits(source.directory)
+    held = {task_id for task_id, split in splits.items() if split == "held_out"}
+    run_rows = [run_data(run, in_grid, named, kinds, held) for run in runs]
+    baseline = baseline_run_id(source.directory, runs)
     return {
         "name": source.name,
+        "agent": source.agent,
+        "baseline_run_id": baseline,
+        "default_pair": default_pair(runs, baseline),
+        "health_counts": {
+            flag: sum(1 for row in health_rows if flag in row["flags"]) for flag in HEALTH_FLAGS
+        },
+        "agreement": agreement(source.directory, runs),
         "set_version": store.set_version(tasks),
         "tasks": task_counts(tasks),
         "noise_floor": [
@@ -111,7 +140,7 @@ def set_data(source: SetSource) -> dict[str, Any]:
             for key, entry in sorted(floors.items())
         ],
         "warnings": set_warnings(source.directory, runs, run_rows),
-        "pairs": pairs(source.directory, runs, named, reports.task_splits(source.directory)),
+        "pairs": pairs(source.directory, runs, named, splits),
         "runs": run_rows,
         "grid": {
             "task_ids": grid_ids,
@@ -124,6 +153,37 @@ def set_data(source: SetSource) -> dict[str, Any]:
 
 def complete(runs: list[RunData]) -> list[RunData]:
     return [run for run in runs if run.manifest.status == "complete"]
+
+
+def baseline_run_id(set_dir: Path, runs: list[RunData]) -> str | None:
+    """The marked run, or None when there is no mark or it no longer names a complete run."""
+    mark = store.load_baseline(set_dir)
+    if mark is None:
+        return None
+    done = {run.manifest.run_id for run in complete(runs)}
+    return mark.run_id if mark.run_id in done else None
+
+
+def default_pair(runs: list[RunData], baseline: str | None) -> dict[str, str] | None:
+    """The pair the page answers first (SPEC section 15.3): the latest complete run against the
+    baseline, or against the complete run just before it when there is no baseline."""
+    ids = [run.manifest.run_id for run in complete(runs)]
+    if len(ids) < 2 or baseline == ids[-1]:
+        return None
+    return {"run_a": baseline if baseline is not None else ids[-2], "run_b": ids[-1]}
+
+
+def agreement(set_dir: Path, runs: list[RunData]) -> dict[str, Any] | None:
+    """`agree --run` on the latest complete run, summed over checks; None without its labels."""
+    done = complete(runs)
+    if not done:
+        return None
+    latest = done[-1]
+    report = metrics.agreement(reports.label_rows(set_dir), reports.run_results(latest))
+    if not report["checks"]:
+        return None
+    totals = {key: sum(row[key] for row in report["checks"]) for key in AGREE_KEYS}
+    return {"run_id": latest.manifest.run_id, **totals}
 
 
 def set_warnings(
@@ -222,10 +282,11 @@ def wall_seconds(started: str, ended: str | None) -> float | None:
 
 
 def run_data(
-    run: RunData, shown_ids: set[str], named: set[str], kinds: dict[str, str]
+    run: RunData, shown_ids: set[str], named: set[str], kinds: dict[str, str], held: set[str]
 ) -> dict[str, Any]:
     """One run, counted over every split. `shown_ids` are the tasks that may be listed as
-    slowest, `named` the tasks whose checks may be counted, `kinds` the kind of each check id."""
+    slowest, `named` the tasks whose checks may be counted, `kinds` the kind of each check id,
+    `held` the tasks whose current split is held out."""
     manifest = run.manifest
     overall = metrics.block(run, metrics.run_task_ids(run))
     return {
@@ -253,6 +314,7 @@ def run_data(
         },
         "checks": check_counts(run, named, kinds),
         "error_reasons": dict(sorted(Counter(row.reason for row in run.errors).items())),
+        "held_out_graded": sum(1 for row in run.trials if row.task_id in held),
     }
 
 

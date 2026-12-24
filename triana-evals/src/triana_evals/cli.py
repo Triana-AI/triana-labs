@@ -73,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_review_commands(commands)
     add_rejudge_command(commands)
     add_dashboard_command(commands)
+    add_baseline_command(commands)
     return parser
 
 
@@ -85,7 +86,7 @@ def json_option() -> argparse.ArgumentParser:
 def set_options() -> argparse.ArgumentParser:
     """Options of every set command, so they may appear anywhere after the command words."""
     options = argparse.ArgumentParser(add_help=False, parents=[json_option()])
-    options.add_argument("--set", type=Path, required=True, help="eval set directory")
+    options.add_argument("--set", type=Path, required=True, help="evaluation suite directory")
     return options
 
 
@@ -95,7 +96,7 @@ def judge_lock_option() -> argparse.ArgumentParser:
         "--judge-lock",
         type=Path,
         metavar="FILE",
-        help="judge lock file: provider, model, model version, prompt file and settings",
+        help="model judge lock file: provider, model, model version, prompt file and settings",
     )
     return options
 
@@ -127,7 +128,7 @@ def check_timeout_option() -> argparse.ArgumentParser:
         type=positive_seconds,
         default=DEFAULT_CHECK_TIMEOUT,
         metavar="SECONDS",
-        help="time limit of each pattern check; past it the check is an error (default 5)",
+        help="time limit of each pattern grader; past it the trial has no verdict (default 5)",
     )
     return options
 
@@ -140,7 +141,7 @@ def check_socket_options(args: argparse.Namespace) -> None:
 
 
 def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    tasks = commands.add_parser("tasks", help="manage the task set")
+    tasks = commands.add_parser("tasks", help="manage the tasks of an evaluation suite")
     actions = tasks.add_subparsers(dest="tasks_command", required=True)
     options = [set_options()]
 
@@ -159,23 +160,29 @@ def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     retire.add_argument("--reason", required=True)
     retire.set_defaults(handler=run_tasks_retire)
 
-    listing = actions.add_parser("list", parents=options, help="list tasks and the set version")
+    listing = actions.add_parser("list", parents=options, help="list tasks and the suite version")
     listing.add_argument("--split", choices=["tune", "held_out", "regression"])
     listing.add_argument("--tag")
     listing.add_argument("--all", action="store_true", help="include retired tasks")
     listing.set_defaults(handler=run_tasks_list)
 
-    split = actions.add_parser("split", parents=options, help="assign tune or held_out at random")
+    split = actions.add_parser(
+        "split",
+        parents=options,
+        help="put tasks in the everyday part or the held-out part at random",
+    )
     split.add_argument("--held-out", type=float, required=True, metavar="FRACTION")
     split.add_argument("--seed", type=int, required=True)
     split.add_argument("--reason", required=True)
     split.set_defaults(handler=run_tasks_split)
 
-    health = actions.add_parser("health", parents=options, help="flag tasks from saved runs")
+    health = actions.add_parser("health", parents=options, help="flag tasks from saved eval runs")
     health.set_defaults(handler=run_tasks_health)
 
     graduate = actions.add_parser(
-        "graduate", parents=options, help="move always_pass tune tasks to regression"
+        "graduate",
+        parents=options,
+        help="move everyday tasks that always pass to the regression eval",
     )
     graduate.add_argument("--reason", required=True)
     graduate.set_defaults(handler=run_tasks_graduate)
@@ -184,14 +191,16 @@ def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
         "from-trace", parents=[json_option()], help="list a trace, or add a replay task from it"
     )
     from_trace.add_argument("trace_file", type=Path)
-    from_trace.add_argument("--set", type=Path, help="eval set directory (to add a task)")
+    from_trace.add_argument("--set", type=Path, help="evaluation suite directory (to add a task)")
     from_trace.add_argument("--list", action="store_true", help="print the trace's messages")
     from_trace.add_argument("--cut", type=int, help="index of the last message, a user message")
     from_trace.add_argument("--id", dest="task_id", help="id of the new task")
-    from_trace.add_argument("--checks", type=Path, help="JSON file: a list of checks")
+    from_trace.add_argument("--checks", type=Path, help="JSON file: a list of graders")
     from_trace.add_argument("--reason")
     from_trace.add_argument("--tags", default="", help="comma-separated tags")
-    from_trace.add_argument("--split", default="tune", help="tune, held_out or regression")
+    from_trace.add_argument(
+        "--split", default="tune", help="part of the suite: tune (everyday), held_out or regression"
+    )
     from_trace.add_argument("--context", type=Path, help="JSON file: the task's context object")
     from_trace.add_argument("--allow-unscrubbed", action="store_true")
     from_trace.set_defaults(handler=run_tasks_from_trace)
@@ -370,10 +379,10 @@ def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser
     run = commands.add_parser(
         "run",
         parents=[set_options(), judge_lock_option(), check_timeout_option()],
-        help="run the task set",
+        help="start an eval run: every task of the suite, k trials each",
     )
     run.add_argument("--agent", required=True, help="agent socket command")
-    run.add_argument("--judge", help="judge socket command")
+    run.add_argument("--judge", help="model judge socket command")
     run.add_argument("--k", type=int, help="trials per task")
     run.add_argument("--label", help="agent label")
     run.add_argument("--note")
@@ -381,7 +390,7 @@ def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser
     run.add_argument("--split", choices=["tune", "held_out", "regression"])
     run.add_argument("--timeout", type=float, default=120.0, help="seconds per socket call")
     run.add_argument("--retries", type=int, default=0, help="retries per failed socket call")
-    run.add_argument("--resume", metavar="RUN_ID", help="continue an existing run")
+    run.add_argument("--resume", metavar="RUN_ID", help="continue an existing eval run")
     run.set_defaults(handler=run_run)
 
 
@@ -428,11 +437,11 @@ def start_or_resume(args: argparse.Namespace, sockets: runner.RunSockets) -> run
 
 
 def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    show = commands.add_parser("metrics", parents=[set_options()], help="metrics of one run")
+    show = commands.add_parser("metrics", parents=[set_options()], help="metrics of one eval run")
     show.add_argument("run_id")
     show.set_defaults(handler=run_metrics)
 
-    diff = commands.add_parser("diff", parents=[set_options()], help="compare two runs")
+    diff = commands.add_parser("diff", parents=[set_options()], help="compare two eval runs")
     diff.add_argument("run_a")
     diff.add_argument("run_b")
     diff.add_argument(
@@ -443,7 +452,7 @@ def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentP
     diff.add_argument(
         "--allow-judge-mismatch",
         action="store_true",
-        help="compare runs graded by different judges anyway (never with --save-noise-floor)",
+        help="compare eval runs graded by different model judges anyway (never with --save-noise-floor)",
     )
     diff.set_defaults(handler=run_diff)
 
@@ -547,11 +556,11 @@ def add_trace_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     grade = commands.add_parser(
         "grade-traces",
         parents=[*options, judge_lock_option(), check_timeout_option()],
-        help="apply conversation checks to traces",
+        help="apply graders to traces",
     )
     grade.add_argument("--traces", type=Path, required=True, help="traces directory")
-    grade.add_argument("--checks", type=Path, required=True, help="JSON file: a list of checks")
-    grade.add_argument("--judge", help="judge socket command")
+    grade.add_argument("--checks", type=Path, required=True, help="JSON file: a list of graders")
+    grade.add_argument("--judge", help="model judge socket command")
     grade.add_argument("--out", type=Path, help="also write the result to this file")
     grade.set_defaults(handler=run_grade_traces)
 
@@ -665,7 +674,7 @@ def add_review_commands(commands: argparse._SubParsersAction[argparse.ArgumentPa
     label.set_defaults(handler=run_label)
 
     label_queue = commands.add_parser(
-        "label-queue", parents=options, help="write a blind sheet of judge results to grade"
+        "label-queue", parents=options, help="write a blind sheet of model judge results to grade"
     )
     label_queue.add_argument("run_id")
     label_queue.add_argument("--out", type=Path, required=True, help="the sheet file to write")
@@ -673,7 +682,7 @@ def add_review_commands(commands: argparse._SubParsersAction[argparse.ArgumentPa
     label_queue.add_argument("--seed", type=int, default=0)
     label_queue.set_defaults(handler=run_label_queue)
 
-    agree = commands.add_parser("agree", parents=options, help="checks against human labels")
+    agree = commands.add_parser("agree", parents=options, help="graders against human labels")
     agree.add_argument("--run", metavar="RUN_ID")
     agree.add_argument("--graded", type=Path, metavar="FILE", help="a grade-traces output file")
     agree.set_defaults(handler=run_agree)
@@ -730,23 +739,9 @@ def run_agree(args: argparse.Namespace) -> Output:
     if args.run is None and args.graded is None:
         raise InputError("agree needs --run RUN_ID or --graded FILE")
     results: dict[tuple[str, str], str] = {}
-    tasks = store.load_tasks(args.set)
-    labels = [
-        (
-            store.canonical_target(label.target),
-            label.check_id,
-            label.grade,
-            label.check_sha is not None
-            and label.check_sha != store.label_check_sha(tasks, label.target, label.check_id),
-        )
-        for label in store.load_labels(args.set)
-    ]
+    labels = reports.label_rows(args.set)
     if args.run is not None:
-        run = runner.load_run(args.set, args.run)
-        for row in run.trials:
-            target = f"{row.run_id}/{row.task_id}/{row.trial}"
-            for result in row.checks:
-                results[(target, result.id)] = result.result
+        results.update(reports.run_results(runner.load_run(args.set, args.run)))
     if args.graded is not None:
         graded = parse_model(GradedFile, read_json_object(args.graded), str(args.graded))
         for check in graded.checks:
@@ -799,13 +794,19 @@ def add_rejudge_command(commands: argparse._SubParsersAction[argparse.ArgumentPa
     rejudge = commands.add_parser(
         "rejudge",
         parents=[set_options(), judge_lock_option(), check_timeout_option()],
-        help="grade a complete run's saved transcripts again with a new judge, as a new run",
+        help="grade a complete eval run's saved transcripts again with a new model judge, as a new eval run",
     )
-    rejudge.add_argument("run_id", help="the complete run to grade again")
-    rejudge.add_argument("--run-id", dest="new_run_id", required=True, help="id of the new run")
-    rejudge.add_argument("--judge", required=True, help="judge socket command")
-    rejudge.add_argument("--timeout", type=float, default=120.0, help="seconds per judge call")
-    rejudge.add_argument("--retries", type=int, default=0, help="retries per failed judge call")
+    rejudge.add_argument("run_id", help="the complete eval run to grade again")
+    rejudge.add_argument(
+        "--run-id", dest="new_run_id", required=True, help="id of the new eval run"
+    )
+    rejudge.add_argument("--judge", required=True, help="model judge socket command")
+    rejudge.add_argument(
+        "--timeout", type=float, default=120.0, help="seconds per model judge call"
+    )
+    rejudge.add_argument(
+        "--retries", type=int, default=0, help="retries per failed model judge call"
+    )
     rejudge.set_defaults(handler=run_rejudge)
 
 
@@ -842,13 +843,48 @@ def add_dashboard_command(commands: argparse._SubParsersAction[argparse.Argument
         dest="sets",
         action="append",
         required=True,
-        metavar="[NAME=]DIR",
-        help="eval set directory, optionally with a display name; may be repeated",
+        metavar="[[AGENT/]NAME=]DIR",
+        help="suite directory, optionally with an agent and a display name; may be repeated",
     )
     page.add_argument("--out", type=Path, required=True, help="the HTML file to write")
     page.add_argument("--title", default=dashboard.DEFAULT_TITLE)
     page.add_argument("--force", action="store_true", help="replace an existing --out file")
     page.set_defaults(handler=run_dashboard)
+
+
+def add_baseline_command(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    mark = commands.add_parser(
+        "baseline",
+        parents=[set_options()],
+        help="mark the eval run that later eval runs are compared against, or show the mark",
+    )
+    mark.add_argument("run_id", nargs="?", metavar="RUN_ID", help="a complete eval run to mark")
+    mark.add_argument("--clear", action="store_true", help="remove the mark")
+    mark.set_defaults(handler=run_baseline)
+
+
+def run_baseline(args: argparse.Namespace) -> Output:
+    if args.run_id is not None and args.clear:
+        raise InputError("give RUN_ID or --clear, not both")
+    if args.clear:
+        store.clear_baseline(args.set)
+        mark = None
+    elif args.run_id is not None:
+        run = runner.load_run(args.set, args.run_id)
+        if run.manifest.status != "complete":
+            raise InputError(
+                f"eval run {args.run_id!r} is {run.manifest.status}; only a complete eval run "
+                "can be the baseline"
+            )
+        mark = store.save_baseline(args.set, args.run_id)
+    else:
+        mark = store.load_baseline(args.set)
+    data = {
+        "schema": SCHEMA,
+        "run_id": None if mark is None else mark.run_id,
+        "marked_at": None if mark is None else mark.marked_at,
+    }
+    return Output(data=data, text=f"baseline: {'none' if mark is None else mark.run_id}")
 
 
 def run_dashboard(args: argparse.Namespace) -> Output:

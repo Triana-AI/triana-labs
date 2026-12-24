@@ -315,6 +315,14 @@ class NoiseFloorFile(Model):
     entries: dict[str, NoiseFloorEntry]
 
 
+class BaselineFile(Model):
+    """`baseline.json` (SPEC section 15.2): the run marked as the set's baseline."""
+
+    schema_: Schema = Field(alias="schema")
+    run_id: str = Field(min_length=1)
+    marked_at: str
+
+
 class Label(Model):
     schema_: Schema = Field(alias="schema")
     target: str = Field(pattern=r"^(trace:.+|[^/]+/[^/]+/[0-9]+)$")
