@@ -13,7 +13,7 @@ from typing import Any, Final, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
-from triana_evals import dashboard, labelling, metrics, runner, scrub, store
+from triana_evals import dashboard, labelling, metrics, reports, runner, scrub, store
 from triana_evals.adapters import chat_jsonl, tau2
 from triana_evals.checks import DEFAULT_CHECK_TIMEOUT, Evidence, PatternMatcher, evaluate
 from triana_evals.formats import (
@@ -25,7 +25,6 @@ from triana_evals.formats import (
     GradedFile,
     InputError,
     NoiseFloorEntry,
-    Split,
     StoredLock,
     Task,
     Trace,
@@ -335,21 +334,8 @@ def run_tasks_split(args: argparse.Namespace) -> Output:
     return output
 
 
-def health_report(set_dir: Path) -> dict[str, Any]:
-    """`tasks health --json`: active tasks over the complete runs of the current set version."""
-    tasks = store.load_tasks(set_dir)
-    version = store.set_version(tasks)
-    runs = [
-        run
-        for run in runner.load_runs(set_dir)
-        if run.manifest.status == "complete" and run.manifest.set_version == version
-    ]
-    active = {task.id: task.split for task in tasks if task.status == "active"}
-    return {"set_version": version, "runs": len(runs), "tasks": metrics.task_health(active, runs)}
-
-
 def run_tasks_health(args: argparse.Namespace) -> Output:
-    report = health_report(args.set)
+    report = reports.health_report(args.set)
     header = (
         f"set version {report['set_version']}: {report['runs']} complete run(s) of this version "
         "counted; older versions and incomplete runs are not"
@@ -364,7 +350,7 @@ def run_tasks_health(args: argparse.Namespace) -> Output:
 
 
 def run_tasks_graduate(args: argparse.Namespace) -> Output:
-    report = health_report(args.set)
+    report = reports.health_report(args.set)
     moving = [
         row["id"]
         for row in report["tasks"]
@@ -462,14 +448,9 @@ def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentP
     diff.set_defaults(handler=run_diff)
 
 
-def task_splits(set_dir: Path) -> dict[str, Split]:
-    """The split of every task that still has a task file (retired tasks keep theirs)."""
-    return {task.id: task.split for task in store.load_tasks(set_dir)}
-
-
 def run_metrics(args: argparse.Namespace) -> Output:
     run = runner.load_run(args.set, args.run_id)
-    splits = task_splits(args.set)
+    splits = reports.task_splits(args.set)
     report = metrics.run_report(run, splits)
     times = {"overall": metrics.time_totals(run.trials)}
     for name in metrics.SPLITS:
@@ -483,12 +464,7 @@ def run_diff(args: argparse.Namespace) -> Output:
     a = runner.load_run(args.set, args.run_a)
     b = runner.load_run(args.set, args.run_b)
     check_same_judge(a, b, allow_mismatch=args.allow_judge_mismatch, saving=args.save_noise_floor)
-    stored = (
-        store.noise_floor_value(args.set, metrics.noise_floor_key(b.manifest))
-        if metrics.judge_identity(a.manifest) == metrics.judge_identity(b.manifest)
-        else None
-    )
-    report = metrics.diff_report(a, b, task_splits(args.set), stored)
+    report = reports.diff(args.set, a, b, reports.task_splits(args.set))
     if args.save_noise_floor:
         report["noise_floor_saved"] = save_noise_floor(args.set, a, b, report["paired"])
     return Output(data=report, text=render_diff(report))
@@ -497,10 +473,10 @@ def run_diff(args: argparse.Namespace) -> Output:
 def check_same_judge(a: RunData, b: RunData, *, allow_mismatch: bool, saving: bool) -> None:
     """Two judges do not measure the same thing: refuse unless allowed, and never store a noise
     floor across judges."""
+    if metrics.same_judge(a.manifest, b.manifest):
+        return
     id_a = metrics.judge_identity(a.manifest) or "none"
     id_b = metrics.judge_identity(b.manifest) or "none"
-    if id_a == id_b:
-        return
     judges = (
         f"run {a.manifest.run_id!r} has judge {id_a}, run {b.manifest.run_id!r} has judge {id_b}"
     )
@@ -789,7 +765,7 @@ def run_show(args: argparse.Namespace) -> Output:
     run = runner.load_run(args.set, args.run_id)
     if args.task is not None and args.task not in metrics.run_task_ids(run):
         raise InputError(f"run {args.run_id!r} has no task {args.task!r}")
-    splits = task_splits(args.set)
+    splits = reports.task_splits(args.set)
     failed = sorted(
         (row for row in run.trials if row.grade == "fail" and args.task in (None, row.task_id)),
         key=lambda row: (row.task_id, row.trial),

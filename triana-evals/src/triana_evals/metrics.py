@@ -272,6 +272,17 @@ def noise_verdict(paired_mean: float | None, floor: float | None) -> str:
     return "inside" if abs(paired_mean) <= floor else "outside"
 
 
+def call(pair: Mapping[str, Any], floor: float | None, verdict: str) -> str:
+    """The plain call on a paired difference (SPEC section 14.2): `better` or `worse` only when
+    the difference is outside the noise floor and its interval leaves out 0."""
+    if floor is None or pair["mean"] is None:
+        return "unknown"
+    low, high = pair["low"], pair["high"]
+    if verdict == "outside" and low is not None and high is not None and not low <= 0 <= high:
+        return "better" if pair["mean"] > 0 else "worse"
+    return "cannot_tell"
+
+
 def triage_counts(trials: Iterable[TrialRow], task_ids: set[str]) -> dict[str, int]:
     """Failed trials on the given tasks by triage bucket; every bucket listed, 0 when none."""
     counts = dict.fromkeys(TRIAGE_KEYS, 0)
@@ -284,6 +295,10 @@ def triage_counts(trials: Iterable[TrialRow], task_ids: set[str]) -> dict[str, i
 def judge_identity(manifest: RunManifest) -> str | None:
     """The run's judge identity, or None for a run without a judge."""
     return None if manifest.sockets.judge is None else manifest.sockets.judge.identity
+
+
+def same_judge(a: RunManifest, b: RunManifest) -> bool:
+    return judge_identity(a) == judge_identity(b)
 
 
 def noise_floor_key(manifest: RunManifest) -> str:
