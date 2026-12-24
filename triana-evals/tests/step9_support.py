@@ -28,7 +28,7 @@ TIME_KEYS = {
 }  # fmt: skip
 SET_KEYS = {
     "name", "set_version", "tasks", "noise_floor", "runs", "grid", "warnings", "pairs",
-    "agent", "baseline_run_id", "default_pair", "health_counts", "agreement",
+    "agent", "baseline_run_id", "default_pair", "health_counts", "agreement", "coverage",
 }  # fmt: skip
 
 

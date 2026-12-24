@@ -368,7 +368,7 @@ def tag_of(text: str, element: str) -> str:
 
 @pytest.mark.parametrize(
     "element",
-    ["agent-picker", "set-picker", "verdict", "changes", "trust", "details", "setup"],
+    ["agent-picker", "set-picker", "verdict", "changes", "trust", "setup"],
 )
 def test_new_page_ids_exist_once(built: Built, element: str) -> None:
     assert built.text.count(f'id="{element}"') == 1
@@ -376,29 +376,20 @@ def test_new_page_ids_exist_once(built: Built, element: str) -> None:
 
 @pytest.mark.parametrize(
     "element",
-    ["tab-runs", "tab-compare", "tab-tasks", "tab-time", "runs", "compare", "tasks", "time"]
-    + ["summary", "grid", "run-a", "run-b"],
+    ["runs", "tasks", "time", "summary", "grid", "run-a", "run-b"],
 )
 def test_section_14_ids_are_kept(built: Built, element: str) -> None:
     assert built.text.count(f'id="{element}"') == 1
 
 
-def test_the_overview_tab_is_gone(built: Built) -> None:
-    assert 'id="tab-overview"' not in built.text
-    assert 'id="overview"' not in built.text
+def test_section_16_removed_ids_are_gone(built: Built) -> None:
+    for gone in ("details", "compare", "tab-runs", "tab-compare", "tab-tasks", "tab-time"):
+        assert f'id="{gone}"' not in built.text, gone
 
 
-def test_details_is_closed_by_default(built: Built) -> None:
-    tag = tag_of(built.text, "details")
-    assert tag.startswith("<details")
-    assert not re.search(r"\bopen\b", tag)
-
-
-def test_sections_come_in_order_and_summary_and_tabs_sit_in_details(built: Built) -> None:
-    at = {e: built.text.index(f'id="{e}"') for e in ("verdict", "changes", "trust", "details")}
-    assert at["verdict"] < at["changes"] < at["trust"] < at["details"]
-    for inside in ("summary", "tab-runs", "tab-time", "runs", "grid"):
-        assert built.text.index(f'id="{inside}"') > at["details"], inside
+def test_sections_come_in_order(built: Built) -> None:
+    at = {e: built.text.index(f'id="{e}"') for e in ("verdict", "changes", "trust")}
+    assert at["verdict"] < at["changes"] < at["trust"]
 
 
 def test_pickers_come_before_the_sections(built: Built) -> None:

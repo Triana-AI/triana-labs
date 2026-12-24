@@ -39,7 +39,7 @@ from step10_support import (
     health_json,
 )
 
-TABS = ("runs", "compare", "tasks", "time")  # step 11 (SPEC 15.4) removed the Overview tab
+TABS = ("runs", "tasks", "time")  # SPEC 16.4 removed the tab buttons and the compare panel
 
 
 class Built:
@@ -116,8 +116,7 @@ def expected_call(report: dict[str, Any]) -> str:
 
 
 @pytest.mark.parametrize("tab", TABS)
-def test_tab_button_and_panel_exist(built: Built, tab: str) -> None:
-    assert re.search(rf'<button\b[^>]*\bid="tab-{tab}"', built.text), f"no button tab-{tab}"
+def test_panel_exists(built: Built, tab: str) -> None:
     assert f'id="{tab}"' in built.text
 
 

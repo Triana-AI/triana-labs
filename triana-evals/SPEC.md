@@ -1034,3 +1034,14 @@ Kept: 15.5 wording, the privacy rule, the held-out rule, no network, light and d
 Look: one considered design, not a default template: an instrument-panel feel, dense, with tabular
 numerals for every number. No web fonts (no network), so type comes from fonts already on the
 machine, chosen with a fallback stack.
+
+### 16.5 Clarifications for step 12
+
+- "Active tasks of every part" includes held-out tasks: they count towards a category. Their ids
+  still never appear.
+- The served `/` page has no `triana-evals-data` element, or an empty one, and names `api/data`.
+- A workspace file without `title` uses the default title. A wrong `schema` value in a workspace or
+  coverage file: exit 2.
+- A suite name used both in the file and by `--set`: exit 2.
+- An empty `categories` list gives `covered` 0 and `total` 0.
+- `PUT`, `DELETE` and `PATCH` also give 405.
