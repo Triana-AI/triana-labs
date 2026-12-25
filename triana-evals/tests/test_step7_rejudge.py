@@ -524,11 +524,12 @@ def test_rejudged_run_works_with_show_triage_label_and_agree(fx: Fixture) -> Non
     assert agree.json()["labels"] == 1
 
 
-def test_rejudged_run_counts_in_tasks_health(fx: Fixture) -> None:
+def test_rejudged_run_does_not_count_in_tasks_health(fx: Fixture) -> None:
+    # SPEC 20.4 and 20.9: a re-judged copy is not one more eval run for `tasks health`.
     assert fx.rejudge().returncode == 0
     h = cli("tasks", "health", "--json", "--set", fx.set_dir)
     assert h.returncode == 0, h.stderr
-    assert h.json()["runs"] == 2
+    assert h.json()["runs"] == 1
 
 
 def test_agent_error_rows_are_appended_only_once_per_trial(fx: Fixture) -> None:

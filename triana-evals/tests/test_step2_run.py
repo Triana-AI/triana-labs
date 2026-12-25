@@ -136,6 +136,7 @@ def test_successful_run_manifest_trials_transcripts(
         "status",
         "rejudged_from",
         "scrubbed",
+        "scrub_fields",
     }
     assert m["schema"] == SCHEMA
     assert m["run_id"] == "r1"

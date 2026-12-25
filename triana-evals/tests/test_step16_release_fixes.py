@@ -518,10 +518,16 @@ def test_diff_leaves_held_out_ids_out_of_the_flip_lists_and_counts_them(pairs_se
     up = diff_json(pairs_set, "lo", "a1")
     assert sorted(x["task_id"] for x in up["flips"]["fail_to_pass"]) == P_TASKS
     assert up["flips"]["pass_to_fail"] == []
-    assert up["withheld"] == {"pass_to_fail": 0, "fail_to_pass": 1}
+    assert {k: up["withheld"][k] for k in ("pass_to_fail", "fail_to_pass")} == {
+        "pass_to_fail": 0,
+        "fail_to_pass": 1,
+    }
     down = diff_json(pairs_set, "a1", "lo2")
     assert sorted(x["task_id"] for x in down["flips"]["pass_to_fail"]) == P_TASKS
-    assert down["withheld"] == {"pass_to_fail": 1, "fail_to_pass": 0}
+    assert {k: down["withheld"][k] for k in ("pass_to_fail", "fail_to_pass")} == {
+        "pass_to_fail": 1,
+        "fail_to_pass": 0,
+    }
 
 
 def test_diff_paired_difference_still_uses_every_task(pairs_set: Path) -> None:
@@ -1009,3 +1015,182 @@ def test_workspace_title_is_in_the_data_and_the_title_element_stays(tmp_path: Pa
         page = custom.get("/").text
     assert page.count('id="title-text"') == 1
     assert page.count('id="brand-mark"') == 1
+
+
+# ------------------------------------------------------------ 20.9 diff: rows and only_a/only_b
+
+
+def all_per_task_ids(report: dict[str, Any]) -> set[str]:
+    ids: set[str] = set()
+    for side in ("a", "b"):
+        for block in (report[side]["overall"], *report[side]["splits"].values()):
+            ids |= {row["task_id"] for row in block["per_task"]}
+    return ids
+
+
+def test_diff_leaves_held_out_tasks_out_of_the_per_task_rows(pairs_set: Path) -> None:
+    hidden = diff_json(pairs_set, "lo", "a1")
+    shown = diff_json(pairs_set, "lo", "a1", "--include-held-out")
+    assert HELD not in all_per_task_ids(hidden)
+    assert HELD in all_per_task_ids(shown)
+    assert hidden["withheld"]["per_task"] >= 2  # rows left out, counted over both blocks
+    assert shown["withheld"]["per_task"] == 0
+    for side in ("a", "b"):  # the totals still use every task
+        for key in ("tasks", "graded", "passed", "errors"):
+            assert hidden[side]["overall"][key] == shown[side]["overall"][key]
+        assert hidden[side]["splits"]["held_out"]["graded"] == 2
+
+
+@pytest.fixture(scope="module")
+def only_world(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Run `oa` has only the tune task; run `ob` also has two held-out tasks."""
+    base = tmp_path_factory.mktemp("only16")
+    root, set_dir, work = new_set(base, "OW")
+    seed_tasks(
+        set_dir,
+        work,
+        make_task("pa"),
+        make_task("zzheldx", split="held_out"),
+        make_task("zzheldy", split="held_out"),
+    )
+    planned_run(root, set_dir, "oa", {"pa": ["pass"]}, k=1, extra=("--split", "tune"))
+    planned_run(root, set_dir, "ob", {t: ["pass"] for t in ("pa", "zzheldx", "zzheldy")}, k=1)
+    stamp(set_dir, "oa", 8)
+    stamp(set_dir, "ob", 9)
+    return set_dir
+
+
+def test_diff_leaves_held_out_ids_out_of_only_a_and_only_b(only_world: Path) -> None:
+    hidden = diff_json(only_world, "oa", "ob")
+    assert hidden["only_a"] == [] and hidden["only_b"] == []
+    assert "zzheld" not in json.dumps(hidden)
+    assert hidden["withheld"]["only_b"] == 2
+    assert hidden["withheld"]["only_a"] == 0
+    shown = diff_json(only_world, "oa", "ob", "--include-held-out")
+    assert shown["only_b"] == ["zzheldx", "zzheldy"]
+    assert shown["withheld"]["only_b"] == 0
+
+
+def test_diff_text_leaves_held_out_ids_out_of_the_only_lists(only_world: Path) -> None:
+    assert "zzheld" not in diff_text(only_world, "oa", "ob")
+    assert "zzheldx" in diff_text(only_world, "oa", "ob", "--include-held-out")
+
+
+# ------------------------------------------------------------ 20.9 scrub field names
+
+FIELD_AGENT = (
+    "if os.path.exists({flag!r}) and req['trial_id'].endswith('/1'):\n"
+    "    sys.exit(3)\n"
+    "print(json.dumps({{'reply': 'ok', 'end_state': {{'token': 'zztok', 'ssn': 'zzssn'}}}}))"
+)
+
+
+def start_field_run(tmp_path: Path, *extra: str) -> tuple[Path, str]:
+    """Run `rf` (k=2, trial 1 crashes the first time), then let the agent work again."""
+    set_dir, work = tmp_path / "suite", tmp_path / "inputs"
+    set_dir.mkdir()
+    work.mkdir()
+    seed_tasks(set_dir, work, make_task("tr"))
+    flag = tmp_path / "fail.flag"
+    flag.write_text("x")
+    agent = agent_command(write_agent(tmp_path, "agent-field", FIELD_AGENT.format(flag=str(flag))))
+    r = cli(
+        "run", "--agent", agent, "--k", "2", "--label", "v1", "--run-id", "rf",
+        "--set", set_dir, *extra,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    flag.unlink()
+    return set_dir, agent
+
+
+def test_manifest_records_scrub_fields_sorted_and_empty_when_none(tmp_path: Path) -> None:
+    w = ScrubWorld(tmp_path)
+    w.run("none")
+    w.run("some", "--scrub-field", "token", "--scrub-field", "ssn", "--scrub-field", "token")
+    assert read_manifest(w.set_dir, "none")["scrub_fields"] == []
+    assert read_manifest(w.set_dir, "some")["scrub_fields"] == ["ssn", "token"]
+
+
+def test_resume_applies_the_recorded_field_names(tmp_path: Path) -> None:
+    set_dir, agent = start_field_run(tmp_path, "--scrub-field", "token")
+    r = resume(set_dir, agent, "rf")
+    assert r.returncode == 0, r.stderr
+    assert transcript(set_dir, "rf", "tr", 1)["end_state"] == {
+        "token": "[scrubbed]",
+        "ssn": "zzssn",
+    }
+    assert read_manifest(set_dir, "rf")["scrub_fields"] == ["token"]
+
+
+def test_resume_accepts_the_same_field_set_in_any_order(tmp_path: Path) -> None:
+    set_dir, agent = start_field_run(tmp_path, "--scrub-field", "token", "--scrub-field", "ssn")
+    r = resume(set_dir, agent, "rf", "--scrub-field", "ssn", "--scrub-field", "token")
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (["token"], ["ssn"]),
+        (["token"], ["token", "ssn"]),
+        (["token", "ssn"], ["token"]),
+        ([], ["token"]),
+    ],
+)
+def test_resume_refuses_a_different_field_set(
+    tmp_path: Path, first: list[str], second: list[str]
+) -> None:
+    set_dir, agent = start_field_run(tmp_path, *[x for f in first for x in ("--scrub-field", f)])
+    before = snapshot(set_dir)
+    r = resume(set_dir, agent, "rf", *[x for f in second for x in ("--scrub-field", f)])
+    assert r.returncode == 2
+    assert "unrecognized arguments" not in r.stderr
+    assert "scrub" in r.stderr.lower()
+    assert snapshot(set_dir) == before
+
+
+def test_rejudge_copies_the_scrub_field_list(tmp_path: Path) -> None:
+    w = ScrubWorld(tmp_path)
+    w.run("src", "--scrub-field", "token", "--scrub-field", "ssn")
+    r = rejudge(w, "src", "cp")
+    assert r.returncode == 0, r.stderr
+    assert read_manifest(w.set_dir, "cp")["scrub_fields"] == ["ssn", "token"]
+
+
+def test_manifest_without_scrub_fields_reads_as_an_empty_list(tmp_path: Path) -> None:
+    w = ScrubWorld(tmp_path)
+    w.run("old")
+    manifest = read_manifest(w.set_dir, "old")
+    manifest.pop("scrub_fields")
+    write_manifest(w.set_dir, "old", manifest)
+    r = rejudge(w, "old", "cp")
+    assert r.returncode == 0, r.stderr
+    assert read_manifest(w.set_dir, "cp")["scrub_fields"] == []
+    assert cli("metrics", "old", "--set", w.set_dir).returncode == 0
+
+
+@pytest.mark.parametrize("args", [["--no-scrub", "--scrub-field", "token"], ["--scrub-field", ""]])
+def test_scrub_field_with_no_scrub_or_empty_is_refused(tmp_path: Path, args: list[str]) -> None:
+    w = ScrubWorld(tmp_path)
+    before = snapshot(w.set_dir)
+    r = cli(
+        "run", "--agent", w.agent, "--k", "1", "--label", "v1", "--run-id", "bad",
+        "--set", w.set_dir, *args,
+    )  # fmt: skip
+    assert r.returncode == 2
+    assert "unrecognized arguments" not in r.stderr
+    assert snapshot(w.set_dir) == before
+
+
+# ------------------------------------------------------------ 20.9 manifest without `scrubbed`
+
+
+@pytest.mark.parametrize("flags", [[], ["--no-scrub"]])
+def test_manifest_without_scrubbed_resumes_with_or_without_no_scrub(
+    tmp_path: Path, flags: list[str]
+) -> None:
+    set_dir, agent = start_half_run(tmp_path, "ro", "--no-scrub")
+    drop_scrubbed_key(set_dir, "ro")
+    r = resume(set_dir, agent, "ro", *flags)
+    assert r.returncode == 0, r.stderr
+    assert EMAIL in transcript_text(set_dir, "ro", "tr", 1)  # resumed as not scrubbed
