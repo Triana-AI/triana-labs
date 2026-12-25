@@ -1228,3 +1228,19 @@ Below a panel width that fits both, the side panel covers the task table instead
 
 Every id of 17.6 is still present exactly once, as are `summary` and `time`. All fetched text is
 put on the page as text. Wording (15.5), no network, light and dark themes, the held-out rule.
+
+### 18.6 Clarifications for step 14
+
+- Every id named in 18.2, 18.3 and 18.5 is static markup in the page file: written as the literal
+  attribute `id="NAME"` in the HTML, exactly once, outside any script. The script may fill them,
+  show them or hide them, but does not create them. The nesting in 18.2 and 18.3 holds in that
+  markup: `run-page` holds `run-back`, `run-detail`, `run-metrics` (which holds `time`),
+  `run-tasks-filter`, `run-tasks`, `run-graders` and `task-panel`; `task-panel` holds
+  `task-panel-close` and `trial-detail`; `trial-detail` holds `trial-picker`, `trial-other`,
+  `trial-back`, `trial-graders`, `trial-transcript` and `trial-task`, with the last three in that
+  order. `summary` is in the `runs` panel and `run-page` is not.
+- Parts inside those elements (rows, tiles, picker entries) may be built by script.
+- The history and key behaviour of 18.4 is tested only as far as a static file allows: the script
+  calls `pushState`, listens for `popstate` and for the `Escape` key, and names `run`, `task` and
+  `trial` as hash keys.
+
