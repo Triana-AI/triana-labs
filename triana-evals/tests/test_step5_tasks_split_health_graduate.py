@@ -196,7 +196,7 @@ def test_metrics_splits_follow_a_later_split(tmp_path: Path, set_dir: Path, work
     assert split(set_dir, "0.5", "3").returncode == 0
     held = held_out_ids(set_dir)
     assert len(held) == 4
-    r = cli("metrics", "r1", "--json", "--set", set_dir)
+    r = cli("metrics", "r1", "--json", "--include-held-out", "--set", set_dir)
     assert r.returncode == 0, r.stderr
     out = r.json()["splits"]
     assert out["regression"]["tasks"] == 0
@@ -240,8 +240,8 @@ def flags_of(node: Any, task_id: str, path: tuple[str, ...] = ()) -> set[str]:
     return found
 
 
-def health(set_dir: Path) -> Any:
-    r = cli("tasks", "health", "--json", "--set", set_dir)
+def health(set_dir: Path, *extra: str) -> Any:
+    r = cli("tasks", "health", "--json", "--set", set_dir, *extra)
     assert r.returncode == 0, r.stderr
     return r.json()
 
@@ -280,7 +280,7 @@ def test_health_flags_from_two_runs(tmp_path: Path, set_dir: Path, work: Path) -
     planned_run(tmp_path, set_dir, "r1", r1, k=5, extra=("--split", "tune"))
     planned_run(tmp_path, set_dir, "r2", r2, k=5, extra=("--split", "tune"))
     before = snap(set_dir)
-    out = health(set_dir)
+    out = health(set_dir, "--include-held-out")  # z-never is held out (SPEC 20.2)
     assert snap(set_dir) == before  # health only reads
     expected = {
         "p-always": {"always_pass"},
@@ -320,7 +320,7 @@ def test_health_always_pass_needs_two_runs(tmp_path: Path, set_dir: Path, work: 
 
 def test_health_with_no_runs_marks_every_active_task_never_run(set_dir: Path, work: Path) -> None:
     seed_tasks(set_dir, work, make_task("a1"), make_task("a2", split="held_out"))
-    out = health(set_dir)
+    out = health(set_dir, "--include-held-out")
     assert flags_of(out, "a1") == {"never_run"}
     assert flags_of(out, "a2") == {"never_run"}
 
@@ -372,7 +372,7 @@ def test_graduate_moves_only_always_pass_tune_tasks(
     tmp_path: Path, set_dir: Path, work: Path
 ) -> None:
     graduate_fixture(tmp_path, set_dir, work)
-    flags = health(set_dir)
+    flags = health(set_dir, "--include-held-out")
     for tid in ("ap-1", "ap-2", "ap-ho", "ap-reg"):
         assert "always_pass" in flags_of(flags, tid)
     before = stored_tasks(set_dir)
@@ -406,7 +406,7 @@ def test_graduate_moves_only_always_pass_tune_tasks(
 def test_metrics_splits_show_graduated_tasks(tmp_path: Path, set_dir: Path, work: Path) -> None:
     graduate_fixture(tmp_path, set_dir, work)
     assert graduate(set_dir).returncode == 0
-    r = cli("metrics", "r1", "--json", "--set", set_dir)
+    r = cli("metrics", "r1", "--json", "--include-held-out", "--set", set_dir)
     assert r.returncode == 0, r.stderr
     out = r.json()["splits"]
     assert {t["task_id"] for t in out["regression"]["per_task"]} == {"ap-1", "ap-2", "ap-reg"}

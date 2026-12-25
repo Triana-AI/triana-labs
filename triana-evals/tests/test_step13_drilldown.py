@@ -53,11 +53,11 @@ TRIAL_KEYS = {
 CHECK_KEYS = {"id", "kind", "result", "reason", "judge"}
 JUDGE_LINE_KEYS = {
     "schema", "run_id", "task_id", "trial", "check_id", "question", "scope", "grade", "reason",
-    "raw",
+    "raw", "cost_usd",
 }  # fmt: skip
 ROW_KEYS = {
     "schema", "run_id", "task_id", "trial", "grade", "checks", "cost_usd", "latency_ms",
-    "judge_latency_ms", "turns", "triage",
+    "judge_latency_ms", "judge_cost_usd", "turns", "triage",
 }  # fmt: skip
 ERROR_ROW_KEYS = {"schema", "run_id", "task_id", "trial", "reason", "detail"}
 TRANSCRIPT_KEYS = {"schema", "run_id", "task_id", "trial", "messages", "end_state"}

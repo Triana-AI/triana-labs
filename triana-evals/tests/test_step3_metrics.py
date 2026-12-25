@@ -40,7 +40,7 @@ BLOCK_KEYS = {
 }  # fmt: skip
 GUARD_KEYS = {
     "cost_usd_total", "cost_usd_mean", "cost_reported", "latency_ms_mean", "latency_reported",
-    "turns_mean", "turns_reported",
+    "turns_mean", "turns_reported", "judge_cost_usd", "judge_cost_reported",
 }  # fmt: skip
 
 
@@ -171,8 +171,8 @@ def results(outcomes: dict[str, list[Any]]) -> dict[str, list[str]]:
     }
 
 
-def metrics(set_dir: Path, run_id: str) -> dict[str, Any]:
-    r = cli("metrics", run_id, "--json", "--set", set_dir)
+def metrics(set_dir: Path, run_id: str, *extra: str) -> dict[str, Any]:
+    r = cli("metrics", run_id, "--json", "--set", set_dir, *extra)
     assert r.returncode == 0, r.stderr
     return r.json()
 
@@ -204,7 +204,9 @@ def test_mean_pass_rate_errors_and_per_task(tmp_path: Path, set_dir: Path, work:
     }
     make_run(tmp_path, set_dir, "r1", out, note="n1")
     m = metrics(set_dir, "r1")
-    assert set(m) == {"run_id", "set_version", "agent_label", "k", "status", "overall", "splits"}
+    assert set(m) == {
+        "run_id", "set_version", "agent_label", "k", "status", "overall", "splits", "withheld",
+    }  # fmt: skip
     assert m["run_id"] == "r1"
     assert m["agent_label"] == "v1"
     assert m["k"] == 3
@@ -398,7 +400,7 @@ def test_splits_are_separate_and_add_up(tmp_path: Path, set_dir: Path, work: Pat
         "t4": ["pass", "error"],
     }
     make_run(tmp_path, set_dir, "r1", out)
-    m = metrics(set_dir, "r1")
+    m = metrics(set_dir, "r1", "--include-held-out")  # SPEC 20.2: held-out rows need the flag
     by_split = {
         "tune": {t: out[t] for t in ("t1", "t4")},
         "held_out": {"t2": out["t2"]},
@@ -462,7 +464,7 @@ def test_diff_shared_only_a_only_b_and_blocks_over_shared(
     d = diff(set_dir, "ra", "rb")
     assert set(d) == {
         "a", "b", "shared_tasks", "only_a", "only_b", "paired", "flips", "noise_floor", "triage",
-        "warnings",
+        "warnings", "call", "withheld",
     }  # fmt: skip
     assert d["shared_tasks"] == 1
     assert d["only_a"] == ["t2"]

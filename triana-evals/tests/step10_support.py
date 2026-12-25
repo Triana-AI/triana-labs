@@ -58,8 +58,8 @@ def stamp(set_dir: Path, run_id: str, hour: int, *, status: str = "complete") ->
     write_manifest(set_dir, run_id, manifest)
 
 
-def diff_json(set_dir: Path, run_a: str, run_b: str) -> dict[str, Any]:
-    r = cli("diff", run_a, run_b, "--json", "--set", set_dir)
+def diff_json(set_dir: Path, run_a: str, run_b: str, *extra: str) -> dict[str, Any]:
+    r = cli("diff", run_a, run_b, "--json", "--set", set_dir, *extra)
     assert r.returncode == 0, r.stderr
     data: dict[str, Any] = r.json()
     return data
@@ -70,8 +70,8 @@ def save_floor(set_dir: Path, run_a: str, run_b: str) -> None:
     assert r.returncode == 0, r.stderr
 
 
-def health_json(set_dir: Path) -> dict[str, Any]:
-    r = cli("tasks", "health", "--json", "--set", set_dir)
+def health_json(set_dir: Path, *extra: str) -> dict[str, Any]:
+    r = cli("tasks", "health", "--json", "--set", set_dir, *extra)
     assert r.returncode == 0, r.stderr
     data: dict[str, Any] = r.json()
     return data

@@ -163,9 +163,9 @@ def test_fixture_floor_cases_are_as_designed(built: Built) -> None:
 
 
 def test_fixture_held_out_task_flips_in_diff_and_has_a_health_row(built: Built) -> None:
-    report = diff_json(built.dir("P"), "lo", "a1")
+    report = diff_json(built.dir("P"), "lo", "a1", "--include-held-out")
     assert HELD in [x["task_id"] for x in report["flips"]["fail_to_pass"]]
-    health = health_json(built.dir("H"))
+    health = health_json(built.dir("H"), "--include-held-out")
     assert HELD in [row["id"] for row in health["tasks"]]
     flags = {row["id"]: row["flags"] for row in health["tasks"]}
     assert "always_pass" in flags["h-pass"]
@@ -230,7 +230,7 @@ def test_pair_numbers_equal_diff_for_every_pair(built: Built) -> None:
 
 def test_pair_flips_leave_out_held_out_tasks_and_counts_keep_them(built: Built) -> None:
     for (a, b), entry in built.pairs("P").items():
-        report = diff_json(built.dir("P"), a, b)
+        report = diff_json(built.dir("P"), a, b, "--include-held-out")
         for kind in ("pass_to_fail", "fail_to_pass"):
             from_diff = sorted(x["task_id"] for x in report["flips"][kind])
             assert sorted(entry["flips"][kind]) == [t for t in from_diff if t != HELD], (a, b)

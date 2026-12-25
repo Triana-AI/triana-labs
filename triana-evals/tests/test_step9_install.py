@@ -44,12 +44,13 @@ def test_script_is_posix_sh_and_parses() -> None:
 
 
 def test_installers_are_named_in_the_stated_order() -> None:
+    # SPEC 20.8: the third installer is a private virtual environment, not `pip install --user`.
     text = script_text()
     uv = text.find("uv tool install")
     pipx = text.find("pipx install")
-    pip = text.find("python3 -m pip install --user")
-    assert -1 not in (uv, pipx, pip)
-    assert uv < pipx < pip
+    venv = text.find("python3 -m venv")
+    assert -1 not in (uv, pipx, venv)
+    assert uv < pipx < venv
 
 
 def test_script_never_uses_sudo() -> None:
@@ -80,3 +81,50 @@ def test_readme_has_an_install_section_with_the_command() -> None:
 def test_script_sits_at_the_package_root_beside_pyproject(name: str) -> None:
     assert (ROOT / "pyproject.toml").is_file()
     assert (ROOT / name).parent == ROOT
+
+
+# ------------------------------------------------------------ SPEC 20.8: managed Python
+
+
+def test_script_never_uses_pip_user_or_break_system_packages() -> None:
+    assert "--user" not in code_lines()
+    assert "--break-system-packages" not in script_text()
+
+
+def test_script_builds_a_private_venv_and_links_the_command() -> None:
+    code = code_lines()
+    assert re.search(r"XDG_DATA_HOME:-\$HOME/\.local/share\}?/triana-evals/venv", code)
+    assert re.search(r"\$HOME/\.local/bin", code)
+    assert "triana-evals" in code
+    assert re.search(r"\bln\b", code)
+    assert "pip" in code and "venv" in code
+    assert "python3-venv" in script_text()
+
+
+def test_script_fails_with_one_error_line_when_venv_cannot_be_made(tmp_path: Path) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake = fake_bin / "python3"
+    fake.write_text(
+        '#!/bin/sh\nif [ "$1" = "-m" ] && [ "$2" = "venv" ]; then\n'
+        '  echo "no ensurepip" >&2\n  exit 1\nfi\nexit 0\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    for tool in ("dirname", "mkdir", "rm", "ln", "cat"):
+        found = next(
+            (Path(d) / tool for d in ("/bin", "/usr/bin") if (Path(d) / tool).exists()), None
+        )
+        assert found is not None, tool
+        (fake_bin / tool).symlink_to(found)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "PATH": str(fake_bin)}  # no uv, no pipx, no XDG_DATA_HOME
+    proc = subprocess.run(
+        ["/bin/sh", str(SCRIPT)], capture_output=True, text=True, env=env, check=False, timeout=60
+    )
+    assert proc.returncode != 0
+    errors = [line for line in proc.stderr.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1, proc.stderr
+    assert "venv" in errors[0]
+    assert "installed." not in proc.stdout

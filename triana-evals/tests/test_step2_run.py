@@ -135,6 +135,7 @@ def test_successful_run_manifest_trials_transcripts(
         "ended_at",
         "status",
         "rejudged_from",
+        "scrubbed",
     }
     assert m["schema"] == SCHEMA
     assert m["run_id"] == "r1"
@@ -171,6 +172,7 @@ def test_successful_run_manifest_trials_transcripts(
             "cost_usd",
             "latency_ms",
             "judge_latency_ms",
+            "judge_cost_usd",
             "turns",
             "triage",
         }

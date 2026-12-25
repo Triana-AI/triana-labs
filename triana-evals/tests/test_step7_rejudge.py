@@ -36,7 +36,7 @@ from step7_support import (
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 TRIAL_KEYS = {
     "schema", "run_id", "task_id", "trial", "grade", "checks", "cost_usd", "latency_ms",
-    "judge_latency_ms", "turns", "triage",
+    "judge_latency_ms", "judge_cost_usd", "turns", "triage",
 }  # fmt: skip
 
 # Source judge: errors on text containing BROKEN, else passes when the text contains GOOD.
@@ -475,7 +475,9 @@ def test_metrics_text_says_rejudged_from(fx: Fixture) -> None:
 def test_metrics_json_of_a_rejudged_run_has_the_usual_shape(fx: Fixture) -> None:
     assert fx.rejudge().returncode == 0
     m = cli("metrics", "rj", "--json", "--set", fx.set_dir).json()
-    assert set(m) == {"run_id", "set_version", "agent_label", "k", "status", "overall", "splits"}
+    assert set(m) == {
+        "run_id", "set_version", "agent_label", "k", "status", "overall", "splits", "withheld",
+    }  # fmt: skip
     assert m["overall"]["graded"] == 6
     assert m["overall"]["passed"] == 4
     assert m["overall"]["errors"] == 2

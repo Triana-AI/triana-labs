@@ -274,9 +274,13 @@ def test_default_pair_with_a_baseline_starts_at_the_baseline(built: Built) -> No
     assert pair(built, "BasMid") == {"run_a": "x2", "run_b": "x3"}
 
 
-def test_default_pair_is_null_when_nothing_ran_since_the_baseline(built: Built) -> None:
+def test_default_pair_of_a_baseline_that_is_the_latest_run_is_the_latest_other_run(
+    built: Built,
+) -> None:
+    # SPEC 20.3: nothing started after the baseline, so run_b is the latest candidate that is
+    # not the baseline. The pair is no longer null while another candidate exists.
     assert built.by_name["BasLatest"]["baseline_run_id"] == "x3"
-    assert pair(built, "BasLatest") is None
+    assert pair(built, "BasLatest") == {"run_a": "x3", "run_b": "x2"}
 
 
 def test_default_pair_ignores_a_baseline_that_is_gone_or_not_complete(built: Built) -> None:
@@ -298,12 +302,14 @@ def test_default_pair_is_one_of_the_listed_pairs(built: Built) -> None:
         found = s["default_pair"]
         if found is not None:
             listed = {(p["run_a"], p["run_b"]) for p in s["pairs"]}
-            assert (found["run_a"], found["run_b"]) in listed, name
+            # The listed pairs are older run first; SPEC 20.3 may name the baseline as run_a
+            # even when it is the newer run, so compare without the order.
+            assert {found["run_a"], found["run_b"]} in [set(p) for p in listed], name
 
 
 def test_health_counts_cover_every_active_task_held_out_included(built: Built) -> None:
     for name, s in built.by_name.items():
-        rows = health_json(built.dirs[name])["tasks"]
+        rows = health_json(built.dirs[name], "--include-held-out")["tasks"]
         counts = s["health_counts"]
         assert set(counts) == {"always_pass", "always_fail", "half_pass", "never_run"}, name
         for flag in ("always_pass", "always_fail", "half_pass", "never_run"):
@@ -312,7 +318,7 @@ def test_health_counts_cover_every_active_task_held_out_included(built: Built) -
 
 
 def test_health_counts_of_the_designed_set(built: Built) -> None:
-    rows = {row["id"]: row for row in health_json(built.dirs["Nob"])["tasks"]}
+    rows = {row["id"]: row for row in health_json(built.dirs["Nob"], "--include-held-out")["tasks"]}
     assert HELD in rows  # the held-out task has a health row
     counts = built.by_name["Nob"]["health_counts"]
     assert counts["always_pass"] == 2  # t1 and the held-out task
