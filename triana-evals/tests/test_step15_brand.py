@@ -309,7 +309,7 @@ def test_every_static_icon_is_a_256_view_box_with_current_colour_fill(
     page: tuple[str, Page],
 ) -> None:
     for svg in icons(page):
-        assert svg["attrs"].get("viewBox") == ICON_VIEW_BOX, svg["attrs"]
+        assert svg["attrs"].get("viewbox") == ICON_VIEW_BOX, svg["attrs"]
         assert svg["attrs"].get("fill") == "currentColor", svg["attrs"]
 
 
@@ -329,9 +329,21 @@ def test_every_view_box_in_the_file_is_the_mark_or_the_icon_one_or_built_at_run_
     page: tuple[str, Page],
 ) -> None:
     mark = next(s for s in page[1].svgs if s["attrs"].get("id") == "brand-mark")
-    allowed = {ICON_VIEW_BOX, mark["attrs"].get("viewBox")}
+    assert mark["attrs"].get("viewbox"), "the brand mark has no view box"
+    allowed = {ICON_VIEW_BOX, mark["attrs"]["viewbox"]}
     for svg in page[1].svgs:
-        assert svg["attrs"].get("viewBox") in allowed, svg["attrs"]
+        assert svg["attrs"].get("viewbox") in allowed, svg["attrs"]
+
+
+def test_the_view_box_lookup_catches_a_wrong_or_missing_view_box() -> None:
+    """Self-check: the parser lowercases attribute names, so the lookup key is `viewbox`."""
+    good = parse('<svg viewBox="0 0 256 256" fill="currentColor"></svg>')
+    wrong = parse('<svg viewBox="0 0 16 16" fill="currentColor"></svg>')
+    missing = parse('<svg fill="currentColor"></svg>')
+    assert good.svgs[0]["attrs"].get("viewbox") == ICON_VIEW_BOX
+    assert wrong.svgs[0]["attrs"].get("viewbox") != ICON_VIEW_BOX
+    assert missing.svgs[0]["attrs"].get("viewbox") is None
+    assert wrong.svgs[0]["attrs"].get("viewbox") not in {ICON_VIEW_BOX, "0 0 24 24"}
 
 
 def test_no_arrow_or_symbol_glyph_stands_in_for_an_icon(page: tuple[str, Page]) -> None:
