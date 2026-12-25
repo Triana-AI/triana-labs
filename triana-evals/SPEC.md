@@ -1244,3 +1244,50 @@ put on the page as text. Wording (15.5), no network, light and dark themes, the 
   calls `pushState`, listens for `popstate` and for the `Escape` key, and names `run`, `task` and
   `trial` as hash keys.
 
+
+## 19. Triana mark, brand fonts and one icon set (step 15)
+
+Why: the owner approved the step 14 layout and asked for the trytriana.com logo and fonts, and for
+type and icons that do not look like a default template. Page only. Colours, layout and every
+earlier section stay as they are.
+
+### 19.1 Mark
+
+The side bar's brand block shows the Triana mark followed by the wordmark `Triana` and, smaller,
+`Evals`. The mark is the site's own vector (`triana-lazo-favicon-master.svg` of the Triana app),
+inlined once as an `<svg id="brand-mark">` that takes the text colour (`currentColor`), so it works
+in light and dark. The same mark is the page icon, as a `data:` URI in a `<link rel="icon">`.
+
+### 19.2 Fonts
+
+The site's three families, embedded in the page as `@font-face` rules with `data:` URIs (WOFF2,
+Latin subset), so the page still makes no network request and a snapshot still carries its look:
+
+- `Manrope` (display): the wordmark, view titles, eval run and suite names in headings.
+- `Hanken Grotesk` (body): labels, table text, controls, the conversation.
+- `JetBrains Mono` (mono): ids, suite versions, verdict labels and every number, with tabular
+  figures.
+
+Each family keeps a fallback stack of fonts already on the machine. No other family is named as a
+first choice. The page file stays under 1 MB.
+
+### 19.3 Icons
+
+Every icon on the page comes from one published set, Phosphor Icons (regular weight, MIT licence),
+inlined as `<svg>` with `fill="currentColor"` and a `256 256` view box. No icon is hand-drawn, no
+emoji or text glyph stands in for an icon (arrows such as `←`, `›`, `▸` and `✕` become icons), and
+no second set is mixed in. An icon that carries meaning alone has an accessible name; one beside
+its label is hidden from assistive technology.
+
+### 19.4 Licences
+
+`THIRD_PARTY_NOTICES.md` at the package root names Manrope, Hanken Grotesk and JetBrains Mono (SIL
+Open Font Licence 1.1, with the licence text) and Phosphor Icons (MIT, with the licence text), and
+the source of each. The font files used for embedding are kept under
+`src/triana_evals/assets/fonts/` with a short script or note saying how the page's `data:` URIs
+were made from them.
+
+### 19.5 Kept
+
+The rules of earlier sections: no `http://` or `https://` in the page file, no network, text put
+on the page as text, every id exactly once, wording, light and dark themes.
