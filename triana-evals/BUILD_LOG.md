@@ -552,4 +552,19 @@ this entry):
 
 Roles: spec author, independent test author, independent implementation author, orchestrator gate.
 
-Gate: to be filled by the verifier
+Gate: 1,686 of 1,686 tests pass on Python 3.11 and on Python 3.13; ruff, format and mypy clean.
+
+Verified by the verifier, outside the tests:
+
+- Install script with an empty home folder and a bare `PATH` on macOS: Python 3.9 only is refused
+  with a clear error; with `uv` it installs and the installed command adds a task, runs, builds the
+  page and serves the app; with neither `uv` nor `pipx` the new fallback builds its environment,
+  links the command and the command runs, also when installed a second time. Before the fix that
+  last case failed on an externally managed Python. Not tested: `pipx`, Linux, Windows.
+- A reply holding a made-up email: saved as `[email]`, manifest `scrubbed: true`.
+- On the second blind trial's 13 eval runs: `diff` of the baseline and a candidate starts
+  `call: cannot tell` (difference -0.143, interval -0.381 to 0.095) and names no held-out task;
+  the default pair is the baseline and the latest eval run of another agent label (before: two
+  baselines); `tasks health --label` counts 3 eval runs where all labels count 10.
+
+Not verified: the page changes were not looked at in a browser.
