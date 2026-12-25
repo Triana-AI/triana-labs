@@ -45,6 +45,8 @@ DEFAULT_CHECK_TIMEOUT: Final = 5.0
 class Outcome:
     result: Literal["pass", "fail", "error"]
     reason: str | None
+    raw: str | None = None
+    """A judge check's `raw` reply (SPEC section 17.2); None for every other check."""
 
 
 PASS = Outcome("pass", None)
@@ -326,4 +328,4 @@ def judge_check(check: JudgeCheck, evidence: Evidence, judge: Socket | None) -> 
         response = judge.call(request, JudgeResponse)
     except SocketError as exc:
         return error("judge_socket_failed", exc.reason)
-    return Outcome(response.grade, response.reason)
+    return Outcome(response.grade, response.reason, response.raw)

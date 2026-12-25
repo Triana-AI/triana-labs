@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Final, get_args
 
 from triana_evals import store
-from triana_evals.checks import Evidence, PatternMatcher, count_turns, evaluate
+from triana_evals.checks import Evidence, Outcome, PatternMatcher, count_turns, evaluate
 from triana_evals.formats import (
     SCHEMA,
     AgentResponse,
@@ -21,6 +21,7 @@ from triana_evals.formats import (
     Grade,
     InputError,
     JudgeCheck,
+    JudgeLine,
     Message,
     Model,
     RunManifest,
@@ -45,6 +46,7 @@ RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MANIFEST = "manifest.json"
 TRIALS = "trials.jsonl"
 ERRORS = "errors.jsonl"
+JUDGE_RECORD = "judge.jsonl"
 TRANSCRIPTS = "transcripts"
 BUCKETS: Final[tuple[TriageBucket, ...]] = get_args(TriageBucket)
 
@@ -187,8 +189,9 @@ def _finish(
         for trial in range(manifest.k):
             if (task.id, trial) in done:
                 continue
-            row = run_trial(directory, manifest.run_id, task, trial, sockets)
-            _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
+            judged: list[JudgeLine] = []
+            row = run_trial(directory, manifest.run_id, task, trial, sockets, judged)
+            _save(directory, row, judged)
             _progress(row)
     _write_manifest(
         directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
@@ -197,9 +200,15 @@ def _finish(
 
 
 def run_trial(
-    directory: Path, run_id: str, task: Task, trial: int, sockets: RunSockets
+    directory: Path,
+    run_id: str,
+    task: Task,
+    trial: int,
+    sockets: RunSockets,
+    judged: list[JudgeLine],
 ) -> TrialRow | ErrorRow:
-    """One trial: call the agent once, save the transcript, grade every check."""
+    """One trial: call the agent once, save the transcript, grade every check. Each judge call
+    that returned is added to `judged`."""
     if task.kind == "scenario" or task.conversation is None:
         return _error_row(
             run_id, task.id, trial, "scenario_not_supported", "scenario tasks do not run"
@@ -227,6 +236,7 @@ def run_trial(
         evidence,
         sockets.judge,
         sockets.matcher,
+        judged,
         cost_usd=response.cost_usd,
         latency_ms=response.latency_ms,
     )
@@ -239,13 +249,15 @@ def grade_trial(
     evidence: Evidence,
     judge: Socket | None,
     matcher: PatternMatcher,
+    judged: list[JudgeLine],
     *,
     cost_usd: float | None,
     latency_ms: float | None,
 ) -> TrialRow | ErrorRow:
     """Grade every check of the task on the evidence. An errored check does not stop the later
     checks (SPEC section 13.3), but it makes the trial one error row naming every errored check.
-    `judge_latency_ms` sums the wall time of the judge checks, null when none ran."""
+    `judge_latency_ms` sums the wall time of the judge checks, null when none ran. Every judge
+    call that returned a response is added to `judged` (SPEC section 17.2), whatever the row."""
     results: list[CheckResult] = []
     errored: list[str] = []
     judge_ms: float | None = None
@@ -254,6 +266,8 @@ def grade_trial(
         outcome = evaluate(check, evidence, judge, matcher)
         if isinstance(check, JudgeCheck):
             judge_ms = (judge_ms or 0.0) + (time.perf_counter() - started) * 1000
+            if outcome.result != "error":
+                judged.append(_judge_line(run_id, task.id, trial, check, outcome))
         if outcome.result == "error":
             errored.append(f"check {check.id}: {outcome.reason}")
             continue
@@ -327,6 +341,7 @@ def rejudge_run(
         for trial in range(manifest.k):
             key = (task_id, trial)
             row: TrialRow | ErrorRow
+            judged: list[JudgeLine] = []
             if (source_dir / TRANSCRIPTS / f"{task_id}__{trial}.json").is_file():
                 saved = read_transcript(set_dir, source_id, task_id, trial)
                 evidence = Evidence(conversation=saved.messages, end_state=saved.end_state)
@@ -339,6 +354,7 @@ def rejudge_run(
                     evidence,
                     judge,
                     matcher,
+                    judged,
                     cost_usd=None if old is None else old.cost_usd,
                     latency_ms=None if old is None else old.latency_ms,
                 )
@@ -349,11 +365,36 @@ def rejudge_run(
                 row = _error_row(
                     new_id, task_id, trial, "no_transcript", "the source run saved no transcript"
                 )
-            _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
+            _save(directory, row, judged)
     _write_manifest(
         directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
     )
     return summarize(new_id, directory)
+
+
+def _judge_line(
+    run_id: str, task_id: str, trial: int, check: JudgeCheck, outcome: Outcome
+) -> JudgeLine:
+    result: Grade = "pass" if outcome.result == "pass" else "fail"
+    return JudgeLine(
+        schema=SCHEMA,
+        run_id=run_id,
+        task_id=task_id,
+        trial=trial,
+        check_id=check.id,
+        question=check.question,
+        scope=check.scope,
+        grade=result,
+        reason=outcome.reason,
+        raw=outcome.raw,
+    )
+
+
+def _save(directory: Path, row: TrialRow | ErrorRow, judged: list[JudgeLine]) -> None:
+    """The judge lines of one trial, then its row. `judge.jsonl` is only made when a line is."""
+    for line in judged:
+        _append(directory / JUDGE_RECORD, line)
+    _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
 
 
 def _progress(row: TrialRow | ErrorRow) -> None:

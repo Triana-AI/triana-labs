@@ -200,6 +200,21 @@ class ErrorRow(Model):
     detail: str
 
 
+class JudgeLine(Model):
+    """One line of a run's `judge.jsonl` (SPEC section 17.2): a judge call that returned."""
+
+    schema_: Schema = Field(alias="schema")
+    run_id: str
+    task_id: str
+    trial: NonNegativeInt
+    check_id: str
+    question: str
+    scope: Scope
+    grade: Grade
+    reason: str | None
+    raw: str | None
+
+
 class Transcript(Model):
     schema_: Schema = Field(alias="schema")
     run_id: str
@@ -226,10 +241,12 @@ class AgentResponse(SocketResponse):
 
 
 class JudgeResponse(SocketResponse):
-    """What the judge socket prints (SPEC section 5)."""
+    """What the judge socket prints (SPEC sections 5 and 17.2). `raw` is the model's reply as
+    the socket received it; a `raw` that is not a string is a bad shape."""
 
     grade: Grade
     reason: str | None = None
+    raw: str | None = None
 
 
 class JudgeLockFile(Model):
