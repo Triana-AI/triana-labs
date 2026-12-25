@@ -22,8 +22,9 @@ the short working guide. It is for any coding agent, from any provider.
    run.
 4. **Change tasks only through `tasks add / edit / retire`, with a real reason.** Never loosen a
    check so that a run passes.
-5. **Do not read held-out failures.** `show` withholds them. Do not pass `--include-held-out` unless
-   the human asks.
+5. **Do not read held-out failures.** `show` withholds them, and `diff`, `tasks health` and `metrics`
+   leave out the ids of held-out tasks and give only how many they left out, under `withheld`. Do
+   not pass `--include-held-out` unless the human asks.
 6. **Label honestly.** `--who` names who really graded. If you grade, use a name that says a model
    did it. Never record your grade under a person's name.
 7. **Nothing private goes into Git.** Real traces, model outputs, run folders and credentials stay
@@ -52,6 +53,12 @@ json.dump({"reply": reply, "tool_calls": [], "cost_usd": 0.0, "latency_ms": 1}, 
 
 - Print only the JSON object on standard output. Send logs to standard error.
 - When the agent breaks, exit non-zero with a short message on standard error. Do not invent a reply.
+- **Saved runs are scrubbed.** `run` grades the reply as it came, then replaces emails and phone
+  numbers with `[email]` and `[phone]` in everything it saves: the reply, tool call arguments and
+  results, end state, grader reasons, `judge.jsonl` and error details. `--scrub-field NAME` also
+  replaces the value of every key `NAME` in saved tool calls and end state with `[scrubbed]`.
+  `--no-scrub` saves everything as it came; use it only when the human asks. `run --resume` keeps
+  the run's setting and refuses the other one. The app marks a run that is not scrubbed.
 - Report `cost_usd` and `latency_ms` when you can. Report `tool_calls` as
   `[{name, arguments, result}]` and `end_state` if the tasks use `tool_*` or `state` checks.
 - Call the agent the way production calls it: same prompt, same tools, same model route. Say in the
@@ -157,7 +164,11 @@ things.
 **Build it like this:**
 
 - A wrapper that makes one call to a provider API. Request: `{schema, socket: "judge", question,
-  text}`. Response: `{grade: "pass" | "fail", reason, raw}`. `raw` is optional.
+  text}`. Response: `{grade: "pass" | "fail", reason, raw, cost_usd}`. `raw` and `cost_usd` are
+  optional.
+- **Return `cost_usd`: what the call cost, as a number.** It is saved in `judge.jsonl`, summed per
+  trial as `judge_cost_usd`, and shown beside the agent cost in `metrics` and the app. Any type
+  other than a number makes the call fail.
 - **Return `raw`: the model's reply exactly as the wrapper received it.** The tool saves it in the
   eval run's `judge.jsonl`, so the reply can be read later in the app. Without it the app shows the
   grade and reason only. `raw` must be a string; any other type makes the call fail.
@@ -200,7 +211,9 @@ things.
 1. `diff` refuses to compare a run graded by the old judge with a run graded by the new one.
 2. Do not run the agent again. Grade the old run's saved transcripts with the new judge:
    `triana-evals rejudge <old-run> --run-id <old-run>-j2 --judge "$JUDGE" --judge-lock judge.lock.json`
-   Then compare the re-judged runs with each other.
+   Then compare the re-judged runs with each other. The new run copies the old run's scrub
+   setting. On a scrubbed run the new judge sees `[email]` and `[phone]`, not the original values,
+   and `rejudge` prints one `warning:` line when a saved reply holds such a placeholder.
 3. Save a new noise floor from two runs that both carry the new judge.
 4. Measure the new judge against the human labels again with `agree` before you trust it.
 5. `--allow-judge-mismatch` exists for looking, not for reporting. Never report a difference
@@ -233,7 +246,7 @@ triana-evals run --set ./set --agent "$AGENT" --judge "$JUDGE" --k 3 --label cha
 triana-evals diff base-1 change-1 --set ./set
 triana-evals show change-1 --set ./set   # or open the failing trials in the app, section 9
 triana-evals triage change-1 <task_id> <trial> <bucket> --set ./set
-triana-evals tasks health --set ./set
+triana-evals tasks health --set ./set --label change
 ```
 
 - **Dry-run first.** Before the baselines, run the unchanged agent once with `--k 1`, read every
@@ -259,11 +272,18 @@ triana-evals tasks health --set ./set
   `agent_gap` (the agent is wrong), `grader_disagreement` (the check is wrong), `harness` (the
   wrapper or setup broke), `bad_task` (the task is unfair or unclear), `chance` (it passes on other
   trials).
-- Every command accepts `--json` for one JSON object you can parse.
+- `tasks health` counts complete eval runs of the current suite version and leaves out re-judged
+  copies. `--label LABEL` (repeatable) counts only eval runs with that agent label. It names the
+  eval runs it counted (`counted N eval run(s): ...`; `runs_counted` in JSON).
+- Every command except `app` accepts `--json` for one JSON object you can parse.
 
 ## 7. How to read and report a result
 
 - Give every rate with its numerator and denominator, and give the error count beside it.
+- The first line of `diff` is the call: `call: better`, `call: worse` or `call: cannot tell`
+  (`call` in JSON). It is `better` or `worse` only when the difference is outside the noise floor
+  and its interval leaves out zero. With no saved noise floor it is `cannot tell` and the line says
+  the noise floor is missing.
 - Report the paired difference with its interval. If the interval includes zero, say the direction
   is not established, even when the verdict says `outside`.
 - The noise floor is the 95% half-width of the difference between the two baseline runs: how far
@@ -281,7 +301,6 @@ triana-evals tasks health --set ./set
 - Replay only: one agent reply per task. There is no simulated user.
 - The tool trusts the lock file. It cannot check that the wrapper really calls the model the lock
   names; the wrapper must check that itself.
-- A re-judged run counts as one more run in `tasks health`, beside the run it came from.
 - The tool does not repeat judge calls or measure judge noise. Re-judge the same run twice with the
   same judge and `diff` the two to see it.
 - No parallel trials. A half-written last line in `trials.jsonl` is not repaired.
@@ -328,10 +347,12 @@ tasks by part, the graders and the trials per task. It holds the two eval runs b
 | Graders | Which grader moved, and how well does each model judge agree with human labels? |
 | Eval runs | What happened in one eval run, task by task and trial by trial? |
 
-**How the default pair is chosen.** "After" is the latest complete eval run. "Before" is the
-baseline when one is marked and it is not the latest run; otherwise it is the complete eval run just
-before the latest. With fewer than two complete eval runs, or when nothing has run since the
-baseline, there is no default pair and the page says what is missing.
+**How the default pair is chosen.** Only complete eval runs that are not re-judged copies are
+chosen. With a baseline marked, "before" is the baseline and "after" is the latest eval run started
+after it with a different agent (identity or label); when there is none, the latest other eval run.
+With no baseline, "after" is the latest eval run and "before" is the latest earlier eval run with a
+different agent; when there is none, the eval run just before it. With fewer than two such eval runs
+there is no default pair and the page says what is missing.
 
 ### 9.3 Baseline and coverage
 
@@ -348,7 +369,10 @@ baseline, there is no default pair and the page says what is missing.
 In the Eval runs view:
 
 1. The list shows every eval run. Choose one to open its run page: settings, pass rate, trials with
-   no verdict, time and cost, and a table with one row per task.
+   no verdict, time and cost, and a table with one row per task. The cost tile adds agent and judge
+   cost and shows both parts; it says `judge cost not reported` when judge calls ran and none
+   reported a cost. The wall time tile (end minus start) sits beside agent and judge time, so time
+   spent outside both shows as a gap. An eval run saved with `--no-scrub` is marked `not scrubbed`.
 2. Choose a task. A side panel opens with its trials, each with its verdict.
 3. Choose a trial. The panel shows, in this order: the graders, each with pass or fail and its
    reason; for a model judge also the question and the raw reply (when your judge socket returned

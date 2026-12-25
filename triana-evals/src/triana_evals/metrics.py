@@ -120,7 +120,11 @@ def t_value(df: int) -> float:
 
 
 def guardrails(trials: list[TrialRow]) -> dict[str, Any]:
+    """Agent cost, latency and turns, and the judge cost beside the agent cost (SPEC section
+    20.5): `judge_cost_reported` is [trials with a judge cost, trials that made a judge call]."""
     costs = [row.cost_usd for row in trials if row.cost_usd is not None]
+    judge_costs = [row.judge_cost_usd for row in trials if row.judge_cost_usd is not None]
+    judged = sum(1 for row in trials if row.judge_latency_ms is not None)
     latencies = [row.latency_ms for row in trials if row.latency_ms is not None]
     turns = [float(row.turns) for row in trials if row.turns is not None]
     return {
@@ -131,6 +135,8 @@ def guardrails(trials: list[TrialRow]) -> dict[str, Any]:
         "latency_reported": len(latencies),
         "turns_mean": mean(turns),
         "turns_reported": len(turns),
+        "judge_cost_usd": sum(judge_costs) if judge_costs else None,
+        "judge_cost_reported": [len(judge_costs), judged],
     }
 
 
@@ -213,18 +219,28 @@ def split_blocks(
     }
 
 
-def run_report(run: RunData, splits: Mapping[str, Split]) -> dict[str, Any]:
-    """`metrics RUN_ID --json`."""
+def run_report(run: RunData, splits: Mapping[str, Split], withhold: set[str]) -> dict[str, Any]:
+    """`metrics RUN_ID --json`. The per-task rows of the tasks in `withhold` (the held-out
+    tasks, unless they are shown) are left out and counted in `withheld`; every total keeps
+    them (SPEC section 20.2)."""
     ids = run_task_ids(run)
     manifest = run.manifest
+    overall = block(run, ids)
+    parts = split_blocks(run, ids, splits)
+    withheld = 0
+    for shown in (overall, *parts.values()):
+        rows = shown["per_task"]
+        shown["per_task"] = [row for row in rows if row["task_id"] not in withhold]
+        withheld += len(rows) - len(shown["per_task"])
     return {
         "run_id": manifest.run_id,
         "set_version": manifest.set_version,
         "agent_label": manifest.agent_label,
         "k": manifest.k,
         "status": manifest.status,
-        "overall": block(run, ids),
-        "splits": split_blocks(run, ids, splits),
+        "overall": overall,
+        "splits": parts,
+        "withheld": withheld,
     }
 
 
@@ -283,6 +299,15 @@ def call(pair: Mapping[str, Any], floor: float | None, verdict: str) -> str:
     return "cannot_tell"
 
 
+DIFF_CALLS: Final = {
+    "better": "better",
+    "worse": "worse",
+    "cannot_tell": "cannot tell",
+    "unknown": "cannot tell",
+}
+"""`diff`'s words for the calls of `call` (SPEC section 20.6): with no noise floor it cannot tell."""
+
+
 def triage_counts(trials: Iterable[TrialRow], task_ids: set[str]) -> dict[str, int]:
     """Failed trials on the given tasks by triage bucket; every bucket listed, 0 when none."""
     counts = dict.fromkeys(TRIAGE_KEYS, 0)
@@ -337,9 +362,11 @@ def diff_report(
     b: RunData,
     splits: Mapping[str, Split],
     stored_floor: float | None,
+    withhold: set[str],
 ) -> dict[str, Any]:
     """`diff A B --json`. `stored_floor` is the stored noise floor for B's set version and the judge
-    the runs share, if any."""
+    the runs share, if any. Tasks in `withhold` are left out of the flip lists and counted in
+    `withheld`; the paired difference still uses every shared task (SPEC section 20.2)."""
     graded_a, graded_b = graded_task_ids(a), graded_task_ids(b)
     shared = sorted(graded_a & graded_b)
     shared_set = set(shared)
@@ -347,6 +374,12 @@ def diff_report(
     pair = paired([rates_a[t] for t in shared], [rates_b[t] for t in shared])
     same_version = a.manifest.set_version == b.manifest.set_version
     floor = stored_floor if same_version else None
+    verdict = noise_verdict(pair["mean"], floor)
+    flipped = flips(shared, rates_a, rates_b)
+    shown = {
+        kind: [entry for entry in entries if entry["task_id"] not in withhold]
+        for kind, entries in flipped.items()
+    }
     return {
         "a": side(a, shared_set, splits),
         "b": side(b, shared_set, splits),
@@ -354,8 +387,10 @@ def diff_report(
         "only_a": sorted(graded_a - graded_b),
         "only_b": sorted(graded_b - graded_a),
         "paired": pair,
-        "flips": flips(shared, rates_a, rates_b),
-        "noise_floor": {"value": floor, "verdict": noise_verdict(pair["mean"], floor)},
+        "flips": shown,
+        "withheld": {kind: len(flipped[kind]) - len(shown[kind]) for kind in flipped},
+        "call": DIFF_CALLS[call(pair, floor, verdict)],
+        "noise_floor": {"value": floor, "verdict": verdict},
         "triage": {
             "a": triage_counts(a.trials, shared_set),
             "b": triage_counts(b.trials, shared_set),

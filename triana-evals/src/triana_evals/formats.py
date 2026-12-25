@@ -187,6 +187,9 @@ class TrialRow(Model):
     judge_latency_ms: float | None = None
     """Summed wall time of the judge calls made while grading (SPEC section 13.2); null when no
     judge check ran, and in rows written before step 9."""
+    judge_cost_usd: float | None = None
+    """Sum of the costs the trial's judge calls reported (SPEC section 20.5); null when none did,
+    and in rows written before step 16."""
     turns: NonNegativeInt | None
     triage: TriageBucket | None
 
@@ -213,6 +216,8 @@ class JudgeLine(Model):
     grade: Grade
     reason: str | None
     raw: str | None
+    cost_usd: float | None = None
+    """The cost the judge socket reported; null when it reported none, and in older lines."""
 
 
 class Transcript(Model):
@@ -247,6 +252,7 @@ class JudgeResponse(SocketResponse):
     grade: Grade
     reason: str | None = None
     raw: str | None = None
+    cost_usd: float | None = None
 
 
 class JudgeLockFile(Model):
@@ -298,6 +304,9 @@ class RunManifest(Model):
     ended_at: str | None
     status: Literal["running", "complete"]
     rejudged_from: str | None = None
+    scrubbed: bool = False
+    """Whether saved text was scrubbed (SPEC section 20.1). Manifests written before step 16
+    have no such key and read as not scrubbed."""
 
 
 class ChangelogLine(Model):

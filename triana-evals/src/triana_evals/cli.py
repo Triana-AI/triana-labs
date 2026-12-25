@@ -178,6 +178,17 @@ def add_tasks_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     split.set_defaults(handler=run_tasks_split)
 
     health = actions.add_parser("health", parents=options, help="flag tasks from saved eval runs")
+    health.add_argument(
+        "--label",
+        action="append",
+        metavar="LABEL",
+        help="count only eval runs with this agent label; may be repeated",
+    )
+    health.add_argument(
+        "--include-held-out",
+        action="store_true",
+        help="list held-out tasks too (by default their flags are only counted)",
+    )
     health.set_defaults(handler=run_tasks_health)
 
     graduate = actions.add_parser(
@@ -345,22 +356,41 @@ def run_tasks_split(args: argparse.Namespace) -> Output:
 
 
 def run_tasks_health(args: argparse.Namespace) -> Output:
-    report = reports.health_report(args.set)
-    header = (
-        f"set version {report['set_version']}: {report['runs']} complete run(s) of this version "
-        "counted; older versions and incomplete runs are not"
-    )
-    lines = [header]
+    """Held-out tasks are counted in `withheld` by flag and not listed, unless
+    `--include-held-out` is given (SPEC section 20.2)."""
+    labels: list[str] | None = args.label
+    if labels is not None and any(not label for label in labels):
+        raise InputError("--label must not be empty")
+    report = reports.health_report(args.set, None if labels is None else set(labels))
+    rows: list[dict[str, Any]] = report["tasks"]
+    held = [] if args.include_held_out else [row for row in rows if row["split"] == "held_out"]
+    withheld = {
+        flag: sum(1 for row in held if flag in row["flags"]) for flag in metrics.HEALTH_FLAGS
+    }
+    report["tasks"] = [row for row in rows if row not in held]
+    report["withheld"] = withheld
+    counted = ", ".join(report["runs_counted"]) or "-"
+    lines = [
+        f"set version {report['set_version']}: counted {report['runs']} eval run(s): {counted}",
+        "  older versions, incomplete eval runs and re-judged copies are not counted"
+        + (f"; only agent label(s) {', '.join(labels)}" if labels is not None else ""),
+    ]
     lines += [
         f"{row['id']}  {row['split']}  {row['passed']} of {row['graded']} graded trials passed  "
         f"flags: {', '.join(row['flags']) or '-'}"
         for row in report["tasks"]
     ]
+    if held:
+        counts = ", ".join(f"{flag} {count}" for flag, count in withheld.items())
+        lines.append(
+            f"withheld: {len(held)} held-out task(s), flags {counts} "
+            "(use --include-held-out to list them)"
+        )
     return Output(data=report, text="\n".join(lines))
 
 
 def run_tasks_graduate(args: argparse.Namespace) -> Output:
-    report = reports.health_report(args.set)
+    report = reports.health_report(args.set, None)
     moving = [
         row["id"]
         for row in report["tasks"]
@@ -392,11 +422,35 @@ def add_run_command(commands: argparse._SubParsersAction[argparse.ArgumentParser
     run.add_argument("--timeout", type=float, default=120.0, help="seconds per socket call")
     run.add_argument("--retries", type=int, default=0, help="retries per failed socket call")
     run.add_argument("--resume", metavar="RUN_ID", help="continue an existing eval run")
+    run.add_argument(
+        "--scrub-field",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="also replace the value of every key NAME in saved tool calls and end state",
+    )
+    run.add_argument(
+        "--no-scrub",
+        action="store_true",
+        help="save replies, tool calls, end state, reasons and error details as they came "
+        "(by default emails and phone numbers are scrubbed after grading)",
+    )
     run.set_defaults(handler=run_run)
+
+
+def saved_scrub(args: argparse.Namespace) -> runner.SavedScrub:
+    """The scrub setting of `run` (SPEC section 20.1): on unless `--no-scrub` is given."""
+    fields: list[str] = args.scrub_field
+    if any(not name for name in fields):
+        raise InputError("--scrub-field must not be empty")
+    if args.no_scrub and fields:
+        raise InputError("--scrub-field cannot be combined with --no-scrub")
+    return runner.SavedScrub(enabled=not args.no_scrub, fields=tuple(fields))
 
 
 def run_run(args: argparse.Namespace) -> Output:
     check_socket_options(args)
+    saved = saved_scrub(args)
     with PatternMatcher(args.check_timeout) as matcher:
         sockets = runner.RunSockets(
             agent=Socket(args.agent, args.timeout, args.retries),
@@ -404,7 +458,7 @@ def run_run(args: argparse.Namespace) -> Output:
             judge_lock=judge_lock(args),
             matcher=matcher,
         )
-        summary = start_or_resume(args, sockets)
+        summary = start_or_resume(args, sockets, saved)
     data = {
         "run_id": summary.run_id,
         "graded": summary.graded,
@@ -419,9 +473,11 @@ def run_run(args: argparse.Namespace) -> Output:
     return Output(data=data, text=text)
 
 
-def start_or_resume(args: argparse.Namespace, sockets: runner.RunSockets) -> runner.Summary:
+def start_or_resume(
+    args: argparse.Namespace, sockets: runner.RunSockets, saved: runner.SavedScrub
+) -> runner.Summary:
     if args.resume is not None:
-        return runner.resume_run(args.set, args.resume, sockets)
+        return runner.resume_run(args.set, args.resume, sockets, saved)
     if args.k is None:
         raise InputError("--k is required")
     if args.label is None:
@@ -434,12 +490,18 @@ def start_or_resume(args: argparse.Namespace, sockets: runner.RunSockets) -> run
         note=args.note,
         split=args.split,
         sockets=sockets,
+        saved=saved,
     )
 
 
 def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     show = commands.add_parser("metrics", parents=[set_options()], help="metrics of one eval run")
     show.add_argument("run_id")
+    show.add_argument(
+        "--include-held-out",
+        action="store_true",
+        help="list per-task rows of held-out tasks too (by default only their totals count)",
+    )
     show.set_defaults(handler=run_metrics)
 
     diff = commands.add_parser("diff", parents=[set_options()], help="compare two eval runs")
@@ -455,13 +517,19 @@ def add_metrics_commands(commands: argparse._SubParsersAction[argparse.ArgumentP
         action="store_true",
         help="compare eval runs graded by different model judges anyway (never with --save-noise-floor)",
     )
+    diff.add_argument(
+        "--include-held-out",
+        action="store_true",
+        help="name held-out tasks in the flip lists (by default they are only counted)",
+    )
     diff.set_defaults(handler=run_diff)
 
 
 def run_metrics(args: argparse.Namespace) -> Output:
     run = runner.load_run(args.set, args.run_id)
     splits = reports.task_splits(args.set)
-    report = metrics.run_report(run, splits)
+    withhold = set() if args.include_held_out else reports.held_out_ids(splits)
+    report = metrics.run_report(run, splits, withhold)
     times = {"overall": metrics.time_totals(run.trials)}
     for name in metrics.SPLITS:
         times[name] = metrics.time_totals(
@@ -474,7 +542,9 @@ def run_diff(args: argparse.Namespace) -> Output:
     a = runner.load_run(args.set, args.run_a)
     b = runner.load_run(args.set, args.run_b)
     check_same_judge(a, b, allow_mismatch=args.allow_judge_mismatch, saving=args.save_noise_floor)
-    report = reports.diff(args.set, a, b, reports.task_splits(args.set))
+    splits = reports.task_splits(args.set)
+    withhold = set() if args.include_held_out else reports.held_out_ids(splits)
+    report = reports.diff(args.set, a, b, splits, withhold)
     if args.save_noise_floor:
         report["noise_floor_saved"] = save_noise_floor(args.set, a, b, report["paired"])
     return Output(data=report, text=render_diff(report))
@@ -811,12 +881,28 @@ def add_rejudge_command(commands: argparse._SubParsersAction[argparse.ArgumentPa
     rejudge.set_defaults(handler=run_rejudge)
 
 
+def warn_scrubbed_source(set_dir: Path, source: RunData) -> None:
+    """One `warning:` line when the re-judged run was saved scrubbed and a saved reply holds a
+    placeholder: the new judge saw the placeholder, not the original value (SPEC section 20.1)."""
+    if not source.manifest.scrubbed:
+        return
+    count = runner.replies_with_placeholders(set_dir, source)
+    if count:
+        print(
+            f"warning: run {source.manifest.run_id} was saved scrubbed and {count} saved "
+            "reply(ies) hold scrub placeholders; the new judge saw the placeholders, not the "
+            "original values",
+            file=sys.stderr,
+        )
+
+
 def run_rejudge(args: argparse.Namespace) -> Output:
     check_socket_options(args)
     lock = judge_lock(args)
     judge = Socket(args.judge, args.timeout, args.retries)
     with PatternMatcher(args.check_timeout) as matcher:
         summary = runner.rejudge_run(args.set, args.run_id, args.new_run_id, judge, lock, matcher)
+    warn_scrubbed_source(args.set, runner.load_run(args.set, args.run_id))
     data = {
         "run_id": summary.run_id,
         "rejudged_from": args.run_id,
@@ -1032,7 +1118,22 @@ def render_metrics(
     lines += render_block("overall", report["overall"], per_task=True, time=times["overall"])
     for name, block in report["splits"].items():
         lines += render_block(f"split {name}", block, per_task=False, time=times[name])
+    if report["withheld"]:
+        lines.append(
+            f"withheld: {report['withheld']} per-task row(s) of held-out tasks; the totals keep "
+            "them (use --include-held-out to list them)"
+        )
     return "\n".join(lines)
+
+
+def render_call(report: dict[str, Any]) -> str:
+    """The first line of `diff` (SPEC section 20.6)."""
+    if report["noise_floor"]["value"] is None:
+        return (
+            f"call: {report['call']} (noise floor missing for this suite version and judge; "
+            "save one with diff --save-noise-floor on two eval runs of the same agent)"
+        )
+    return f"call: {report['call']}"
 
 
 def render_diff(report: dict[str, Any]) -> str:
@@ -1042,7 +1143,7 @@ def render_diff(report: dict[str, Any]) -> str:
         f"only in A: {', '.join(report['only_a']) or '-'}; "
         f"only in B: {', '.join(report['only_b']) or '-'}"
     )
-    lines = [header]
+    lines = [render_call(report), header]
     lines += [f"warning: {code}" for code in report["warnings"]]
     for tag, run in (("A", a), ("B", b)):
         lines.append(
@@ -1058,6 +1159,11 @@ def render_diff(report: dict[str, Any]) -> str:
             f"{x['task_id']} ({number(x['rate_a'])} -> {number(x['rate_b'])})" for x in flipped
         )
         lines.append(f"{kind}: {len(flipped)} task(s){': ' + shown if shown else ''}")
+        if report["withheld"][kind]:
+            lines.append(
+                f"  withheld: {report['withheld'][kind]} held-out task(s) "
+                "(use --include-held-out to name them)"
+            )
     for tag in ("a", "b"):
         counts = report["triage"][tag]
         shown = ", ".join(f"{name} {count}" for name, count in counts.items())

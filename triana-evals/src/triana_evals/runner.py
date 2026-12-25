@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, get_args
 
-from triana_evals import store
+from triana_evals import scrub, store
 from triana_evals.checks import Evidence, Outcome, PatternMatcher, count_turns, evaluate
 from triana_evals.formats import (
     SCHEMA,
@@ -65,6 +65,47 @@ class RunSockets:
 
 
 @dataclass(frozen=True)
+class SavedScrub:
+    """What a run scrubs in the text it saves (SPEC section 20.1). Graders and the model judge
+    always see the evidence as it came; only the saved copy is scrubbed."""
+
+    enabled: bool
+    fields: tuple[str, ...]
+    """Keys whose values in tool calls and end state become `[scrubbed]`; only with `enabled`."""
+
+    def text(self, value: str) -> str:
+        return scrub.scrub_text(value) if self.enabled else value
+
+    def optional_text(self, value: str | None) -> str | None:
+        return None if value is None else self.text(value)
+
+    def evidence(self, evidence: Evidence) -> Evidence:
+        if not self.enabled:
+            return evidence
+        return Evidence(
+            conversation=[scrub.scrub_message(m, self.fields) for m in evidence.conversation],
+            end_state=None
+            if evidence.end_state is None
+            else scrub.scrub_payload(evidence.end_state, self.fields),
+        )
+
+    def row(self, row: TrialRow | ErrorRow) -> TrialRow | ErrorRow:
+        if isinstance(row, ErrorRow):
+            return row.model_copy(update={"detail": self.text(row.detail)})
+        checks = [c.model_copy(update={"reason": self.optional_text(c.reason)}) for c in row.checks]
+        return row.model_copy(update={"checks": checks})
+
+    def judge_line(self, line: JudgeLine) -> JudgeLine:
+        return line.model_copy(
+            update={
+                "question": self.text(line.question),
+                "reason": self.optional_text(line.reason),
+                "raw": self.optional_text(line.raw),
+            }
+        )
+
+
+@dataclass(frozen=True)
 class Summary:
     run_id: str
     graded: int
@@ -95,6 +136,7 @@ def start_run(
     note: str | None,
     split: Split | None,
     sockets: RunSockets,
+    saved: SavedScrub,
 ) -> Summary:
     """Validate everything, write the manifest, then run every (task, trial) once."""
     if k < 1:
@@ -127,14 +169,16 @@ def start_run(
         started_at=store.utc_now(),
         ended_at=None,
         status="running",
+        scrubbed=saved.enabled,
     )
     directory.mkdir(parents=True)
     _write_manifest(directory, manifest)
-    return _finish(set_dir, manifest, selected, done=set(), sockets=sockets)
+    return _finish(set_dir, manifest, selected, done=set(), sockets=sockets, saved=saved)
 
 
-def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
-    """Run every (task, trial) of the manifest that has no trial row yet."""
+def resume_run(set_dir: Path, run_id: str, sockets: RunSockets, saved: SavedScrub) -> Summary:
+    """Run every (task, trial) of the manifest that has no trial row yet, with the run's own
+    scrub setting: a different one is refused."""
     check_run_id(run_id)
     directory = run_dir(set_dir, run_id)
     path = directory / MANIFEST
@@ -142,6 +186,7 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
         raise InputError(f"no run {run_id!r} to resume")
     manifest = parse_model(RunManifest, read_json_object(path), str(path))
     check_same_sockets(manifest, sockets)
+    check_same_scrub(manifest, saved)
     tasks = store.load_tasks(set_dir)
     current = store.set_version(tasks)
     if current != manifest.set_version:
@@ -156,7 +201,21 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets) -> Summary:
         return summarize(run_id, directory)
     manifest = manifest.model_copy(update={"status": "running", "ended_at": None})
     _write_manifest(directory, manifest)
-    return _finish(set_dir, manifest, selected, done=done, sockets=sockets)
+    return _finish(set_dir, manifest, selected, done=done, sockets=sockets, saved=saved)
+
+
+def check_same_scrub(manifest: RunManifest, saved: SavedScrub) -> None:
+    """One run is saved one way: a scrubbed run resumes scrubbed, a `--no-scrub` run with
+    `--no-scrub`. A manifest from before step 16 reads as not scrubbed."""
+    if saved.enabled == manifest.scrubbed:
+        return
+    if manifest.scrubbed:
+        raise InputError(
+            f"run {manifest.run_id!r} saves scrubbed text; resume it without --no-scrub"
+        )
+    raise InputError(
+        f"run {manifest.run_id!r} saves text that is not scrubbed; resume it with --no-scrub"
+    )
 
 
 def check_same_sockets(manifest: RunManifest, sockets: RunSockets) -> None:
@@ -183,6 +242,7 @@ def _finish(
     *,
     done: set[tuple[str, int]],
     sockets: RunSockets,
+    saved: SavedScrub,
 ) -> Summary:
     directory = run_dir(set_dir, manifest.run_id)
     for task in sorted(tasks, key=lambda t: t.id):
@@ -190,8 +250,8 @@ def _finish(
             if (task.id, trial) in done:
                 continue
             judged: list[JudgeLine] = []
-            row = run_trial(directory, manifest.run_id, task, trial, sockets, judged)
-            _save(directory, row, judged)
+            row = run_trial(directory, manifest.run_id, task, trial, sockets, judged, saved)
+            _save(directory, row, judged, saved)
             _progress(row)
     _write_manifest(
         directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
@@ -206,9 +266,10 @@ def run_trial(
     trial: int,
     sockets: RunSockets,
     judged: list[JudgeLine],
+    saved: SavedScrub,
 ) -> TrialRow | ErrorRow:
-    """One trial: call the agent once, save the transcript, grade every check. Each judge call
-    that returned is added to `judged`."""
+    """One trial: call the agent once, grade every check on the evidence as it came, then save
+    the transcript as `saved` says. Each judge call that returned is added to `judged`."""
     if task.kind == "scenario" or task.conversation is None:
         return _error_row(
             run_id, task.id, trial, "scenario_not_supported", "scenario tasks do not run"
@@ -228,8 +289,7 @@ def run_trial(
         return _error_row(run_id, task.id, trial, exc.reason, exc.detail)
     reply = Message(role="assistant", text=response.reply, tool_calls=response.tool_calls)
     evidence = Evidence(conversation=[*task.conversation, reply], end_state=response.end_state)
-    _write_transcript(directory, run_id, task.id, trial, evidence)
-    return grade_trial(
+    row = grade_trial(
         run_id,
         task,
         trial,
@@ -240,6 +300,8 @@ def run_trial(
         cost_usd=response.cost_usd,
         latency_ms=response.latency_ms,
     )
+    _write_transcript(directory, run_id, task.id, trial, saved.evidence(evidence))
+    return row
 
 
 def grade_trial(
@@ -256,16 +318,20 @@ def grade_trial(
 ) -> TrialRow | ErrorRow:
     """Grade every check of the task on the evidence. An errored check does not stop the later
     checks (SPEC section 13.3), but it makes the trial one error row naming every errored check.
-    `judge_latency_ms` sums the wall time of the judge checks, null when none ran. Every judge
+    `judge_latency_ms` sums the wall time of the judge checks, null when none ran;
+    `judge_cost_usd` sums the costs the judge calls reported, null when none did. Every judge
     call that returned a response is added to `judged` (SPEC section 17.2), whatever the row."""
     results: list[CheckResult] = []
     errored: list[str] = []
     judge_ms: float | None = None
+    judge_cost: float | None = None
     for check in task.checks:
         started = time.perf_counter()
         outcome = evaluate(check, evidence, judge, matcher)
         if isinstance(check, JudgeCheck):
             judge_ms = (judge_ms or 0.0) + (time.perf_counter() - started) * 1000
+            if outcome.cost_usd is not None:
+                judge_cost = (judge_cost or 0.0) + outcome.cost_usd
             if outcome.result != "error":
                 judged.append(_judge_line(run_id, task.id, trial, check, outcome))
         if outcome.result == "error":
@@ -285,6 +351,7 @@ def grade_trial(
         cost_usd=cost_usd,
         latency_ms=latency_ms,
         judge_latency_ms=judge_ms,
+        judge_cost_usd=judge_cost,
         turns=count_turns(evidence.conversation),
         triage=None,
     )
@@ -299,7 +366,8 @@ def rejudge_run(
     matcher: PatternMatcher,
 ) -> Summary:
     """Grade the saved transcripts of a complete run again with a new judge, as a new run
-    (SPEC section 11). Never calls an agent and never changes the source run."""
+    (SPEC section 11). Never calls an agent and never changes the source run. The new run keeps
+    the source run's scrub setting (SPEC section 20.1)."""
     check_run_id(new_id)
     directory = run_dir(set_dir, new_id)
     if directory.exists():
@@ -330,7 +398,9 @@ def rejudge_run(
         ended_at=None,
         status="running",
         rejudged_from=source_id,
+        scrubbed=source.manifest.scrubbed,
     )
+    saved = SavedScrub(enabled=source.manifest.scrubbed, fields=())
     directory.mkdir(parents=True)
     _write_manifest(directory, manifest)
     by_id = {task.id: task for task in tasks}
@@ -343,8 +413,10 @@ def rejudge_run(
             row: TrialRow | ErrorRow
             judged: list[JudgeLine] = []
             if (source_dir / TRANSCRIPTS / f"{task_id}__{trial}.json").is_file():
-                saved = read_transcript(set_dir, source_id, task_id, trial)
-                evidence = Evidence(conversation=saved.messages, end_state=saved.end_state)
+                transcript = read_transcript(set_dir, source_id, task_id, trial)
+                evidence = Evidence(
+                    conversation=transcript.messages, end_state=transcript.end_state
+                )
                 _write_transcript(directory, new_id, task_id, trial, evidence)
                 old = source_trials.get(key)
                 row = grade_trial(
@@ -365,11 +437,23 @@ def rejudge_run(
                 row = _error_row(
                     new_id, task_id, trial, "no_transcript", "the source run saved no transcript"
                 )
-            _save(directory, row, judged)
+            _save(directory, row, judged, saved)
     _write_manifest(
         directory, manifest.model_copy(update={"status": "complete", "ended_at": store.utc_now()})
     )
     return summarize(new_id, directory)
+
+
+def replies_with_placeholders(set_dir: Path, run: RunData) -> int:
+    """How many saved replies of the run hold a scrub placeholder (SPEC section 20.1)."""
+    count = 0
+    for task_id in run.manifest.task_ids:
+        for trial in range(run.manifest.k):
+            path = run_dir(set_dir, run.manifest.run_id) / TRANSCRIPTS / f"{task_id}__{trial}.json"
+            if path.is_file():
+                messages = read_transcript(set_dir, run.manifest.run_id, task_id, trial).messages
+                count += 1 if scrub.placeholder_counts(messages[-1:]) else 0
+    return count
 
 
 def _judge_line(
@@ -387,14 +471,18 @@ def _judge_line(
         grade=result,
         reason=outcome.reason,
         raw=outcome.raw,
+        cost_usd=outcome.cost_usd,
     )
 
 
-def _save(directory: Path, row: TrialRow | ErrorRow, judged: list[JudgeLine]) -> None:
-    """The judge lines of one trial, then its row. `judge.jsonl` is only made when a line is."""
+def _save(
+    directory: Path, row: TrialRow | ErrorRow, judged: list[JudgeLine], saved: SavedScrub
+) -> None:
+    """The judge lines of one trial, then its row, scrubbed as `saved` says. `judge.jsonl` is
+    only made when a line is."""
     for line in judged:
-        _append(directory / JUDGE_RECORD, line)
-    _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), row)
+        _append(directory / JUDGE_RECORD, saved.judge_line(line))
+    _append(directory / (TRIALS if isinstance(row, TrialRow) else ERRORS), saved.row(row))
 
 
 def _progress(row: TrialRow | ErrorRow) -> None:

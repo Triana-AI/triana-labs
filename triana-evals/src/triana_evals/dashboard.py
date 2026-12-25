@@ -154,7 +154,7 @@ def set_data(source: SetSource) -> dict[str, Any]:
         key=lambda run: (run.manifest.started_at, run.manifest.run_id),
     )
     floors = store.load_noise_floor(source.directory).entries
-    health_rows = reports.health_report(source.directory)["tasks"]
+    health_rows = reports.health_report(source.directory, None)["tasks"]
     health = {row["id"]: row["flags"] for row in health_rows}
     splits = reports.task_splits(source.directory)
     held = {task_id for task_id, split in splits.items() if split == "held_out"}
@@ -226,13 +226,31 @@ def baseline_run_id(set_dir: Path, runs: list[RunData]) -> str | None:
     return mark.run_id if mark.run_id in done else None
 
 
+def other_agent(x: RunData, y: RunData) -> bool:
+    """Whether two eval runs differ in agent identity or agent label."""
+    agent_x, agent_y = x.manifest.sockets.agent, y.manifest.sockets.agent
+    return (None if agent_x is None else agent_x.identity) != (
+        None if agent_y is None else agent_y.identity
+    ) or x.manifest.agent_label != y.manifest.agent_label
+
+
 def default_pair(runs: list[RunData], baseline: str | None) -> dict[str, str] | None:
-    """The pair the page answers first (SPEC section 15.3): the latest complete run against the
-    baseline, or against the complete run just before it when there is no baseline."""
-    ids = [run.manifest.run_id for run in complete(runs)]
-    if len(ids) < 2 or baseline == ids[-1]:
+    """The pair the page answers first (SPEC section 20.3), over the complete eval runs that
+    are not re-judged copies, oldest first (`runs` is in start order)."""
+    candidates = [run for run in complete(runs) if run.manifest.rejudged_from is None]
+    ids = [run.manifest.run_id for run in candidates]
+    if baseline in ids:
+        base = candidates[ids.index(baseline)]
+        later = [run for run in candidates[ids.index(baseline) + 1 :] if other_agent(run, base)]
+        others = [run for run in candidates if run is not base]
+        chosen = later[-1] if later else others[-1] if others else None
+        return None if chosen is None else {"run_a": baseline, "run_b": chosen.manifest.run_id}
+    if len(candidates) < 2:
         return None
-    return {"run_a": baseline if baseline is not None else ids[-2], "run_b": ids[-1]}
+    after = candidates[-1]
+    differing = [run for run in candidates[:-1] if other_agent(run, after)]
+    before = differing[-1] if differing else candidates[-2]
+    return {"run_a": before.manifest.run_id, "run_b": after.manifest.run_id}
 
 
 def agreement(set_dir: Path, runs: list[RunData]) -> dict[str, Any] | None:
@@ -288,7 +306,9 @@ def pair_data(
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {"run_a": a.manifest.run_id, "run_b": b.manifest.run_id}
     report = (
-        reports.diff(set_dir, a, b, splits) if metrics.same_judge(a.manifest, b.manifest) else None
+        reports.diff(set_dir, a, b, splits, set())
+        if metrics.same_judge(a.manifest, b.manifest)
+        else None
     )
     if report is None or report["shared_tasks"] == 0:
         return {
@@ -351,6 +371,7 @@ def run_data(
     `held` the tasks whose current split is held out."""
     manifest = run.manifest
     overall = metrics.block(run, metrics.run_task_ids(run))
+    guard = overall["guardrails"]
     return {
         "run_id": manifest.run_id,
         "agent_label": manifest.agent_label,
@@ -369,7 +390,10 @@ def run_data(
         "interval": overall["wilson_trials"],
         "pass_at_k": overall["pass_at_k"],
         "pass_hat_k": overall["pass_hat_k"],
-        "cost_usd_total": overall["guardrails"]["cost_usd_total"],
+        "cost_usd_total": guard["cost_usd_total"],
+        "judge_cost_usd": guard["judge_cost_usd"],
+        "judge_cost_reported": guard["judge_cost_reported"],
+        "scrubbed": manifest.scrubbed,
         "time": {
             **metrics.time_totals(run.trials),
             "slowest": metrics.slowest_tasks(run.trials, shown_ids),
@@ -409,9 +433,12 @@ def embedded_json(data: dict[str, Any]) -> str:
 
 def page(data: dict[str, Any] | None) -> str:
     """The app page. With data it is a snapshot that reads its embedded data; without, the
-    data element is empty and the page fetches `api/data` (SPEC section 16.2)."""
+    data element is empty and the page fetches `api/data` (SPEC section 16.2). The default
+    title is written in, so the side bar can leave it out (SPEC section 20.7)."""
     template = resources.files("triana_evals").joinpath("dashboard.html").read_text("utf-8")
-    return template.replace("@@DATA@@", "" if data is None else embedded_json(data))
+    return template.replace('"@@DEFAULT_TITLE@@"', json.dumps(DEFAULT_TITLE)).replace(
+        "@@DATA@@", "" if data is None else embedded_json(data)
+    )
 
 
 def write_page(path: Path, data: dict[str, Any]) -> None:

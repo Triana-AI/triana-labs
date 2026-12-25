@@ -47,6 +47,8 @@ class Outcome:
     reason: str | None
     raw: str | None = None
     """A judge check's `raw` reply (SPEC section 17.2); None for every other check."""
+    cost_usd: float | None = None
+    """The cost a judge check's socket reported (SPEC section 20.5); None for every other check."""
 
 
 PASS = Outcome("pass", None)
@@ -328,4 +330,4 @@ def judge_check(check: JudgeCheck, evidence: Evidence, judge: Socket | None) -> 
         response = judge.call(request, JudgeResponse)
     except SocketError as exc:
         return error("judge_socket_failed", exc.reason)
-    return Outcome(response.grade, response.reason, response.raw)
+    return Outcome(response.grade, response.reason, response.raw, response.cost_usd)
