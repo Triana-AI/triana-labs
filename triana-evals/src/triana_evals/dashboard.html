@@ -350,18 +350,26 @@ td.marks .tag { margin: 1px 3px 1px 0; }
   .strip { position: static; }
 }
 /* ------------------------------------------------------------------ eval run drill-down */
-.panel.drill { margin-top: 14px; }
+.panel.drill { margin-top: 14px; container-type: inline-size; }
 .drill-settings { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 16px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 12px; }
 .drill-settings .idf b { font-size: 13px; }
 .drill-settings .note { min-width: 0; max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
-.drill-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; }
+.drill-body { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; }
+.drill-body.no-trial { grid-template-columns: minmax(0, 1fr); }
+.drill-body.no-trial .drill-tasks { border-right: 0; }
+.drill-body.no-trial .trial-none { padding: 7px 12px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12px; }
 .drill-tasks { min-width: 0; border-right: 1px solid var(--line); }
 .drill-scroll { max-height: calc(100vh - 220px); }
+#run-tasks-filter { max-width: 260px; }
 .drill-counts { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; color: var(--ink-2); font-size: 12px; }
 .drill-counts b { font: 700 13px/1 var(--font-num); color: var(--ink); margin-right: 3px; }
-#run-tasks td.ids { white-space: normal; min-width: 120px; }
-#run-tasks td.ids .idchip { display: inline-block; margin: 1px 3px 1px 0; }
-#run-tasks .tid { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+/* the chip box adds nothing to the column's minimum width, so a long grader id never widens the
+   table past its panel; the column takes its share and chips wrap whole or end in an ellipsis */
+#run-tasks td.ids { white-space: normal; width: 42%; min-width: 130px; }
+#run-tasks .chipbox { contain: inline-size; }
+.idchip.cut { display: inline-block; max-width: 100%; margin: 1px 3px 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; line-height: 1.15; }
+.trial-other .idchip.cut { max-width: 240px; }
+#run-tasks .tid { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #run-tasks .ttags { display: block; margin-top: 2px; }
 #run-tasks .ttags .tag { font-size: 9.5px; padding: 0 5px; }
 .held-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 12px; color: var(--ink-3); font-size: 12px; background: var(--sunk); border-top: 1px solid var(--line); }
@@ -419,7 +427,8 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
 .trial-sec table td { white-space: normal; vertical-align: baseline; }
 .trial-sec table td.mono { white-space: nowrap; }
 .trial-sec .spec { font: 500 11px/1.4 var(--font-mono); color: var(--ink-2); overflow-wrap: anywhere; }
-@media (max-width: 1100px) {
+/* side by side only when the task table fits; below that the trial detail stacks under it */
+@container (max-width: 1400px) {
   .drill-body { grid-template-columns: minmax(0, 1fr); }
   .drill-tasks { border-right: 0; border-bottom: 1px solid var(--line); }
   .drill-scroll { max-height: 420px; }
@@ -1644,6 +1653,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
       fill("run-tasks-filter", []); fill("run-counts", []); $("run-held").hidden = true;
       fill("run-tasks", [el("tbody", {}, [el("tr", {}, [el("td", {}, [c.error ? emptyBox("Could not load eval run " + r.run_id, c.error) : el("span", { "class": "dim", text: "Loading\u2026" })])])])]);
       $("trial-detail").hidden = true; fill("trial-none", []);
+      $("run-tasks").closest(".drill-body").classList.add("no-trial");
       return;
     }
     if (D.task && !taskOf(c.data, D.task)) { D.task = null; }
@@ -1715,7 +1725,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
           t.tags.length || t.split === null ? el("span", { "class": "ttags" }, (t.split === null ? [el("span", { "class": "tag warnt", text: "no longer in suite" })] : []).concat(t.tags.map(function (g) { return el("span", { "class": "tag", text: g }); }))) : null]),
         el("td", {}, [verdictTag(s.verdict), trialDots(t.trials)]),
         nCell(String(s.pass), "of " + run.k),
-        el("td", { "class": "ids" }, s.failed.length ? s.failed.map(function (id) { return el("span", { "class": "idchip bad", text: id }); }) : [el("span", { "class": "dim", text: "\u2014" })]),
+        el("td", { "class": "ids" }, [el("div", { "class": "chipbox" }, s.failed.length ? s.failed.map(function (id) { return el("span", { "class": "idchip bad cut", title: id, text: id }); }) : [el("span", { "class": "dim", text: "\u2014" })])]),
         nCell(s.msN ? durText(s.ms / s.msN) : "\u2014", s.msN ? "mean" : ""),
         nCell(s.costN ? money(s.cost) : "\u2014")
       ]);
@@ -1740,7 +1750,8 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
   function drawTrial(set, run) {
     var t = D.task ? taskOf(run, D.task) : null;
     $("trial-detail").hidden = !t;
-    fill("trial-none", t ? [] : [emptyBox("Choose a task", "Its trials, conversation and graders show here.")]);
+    $("run-tasks").closest(".drill-body").classList.toggle("no-trial", !t);
+    fill("trial-none", t ? [] : ["Choose a task to see its trials, conversation and graders."]);
     $("trial-none").hidden = !!t;
     if (!t) { return; }
     var n = Math.max(0, Math.min(run.k - 1, D.trial));
@@ -1792,7 +1803,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
       el("code", { text: otherId }),
       verdictTag(s.verdict), trialDots(ot.trials),
       el("span", { "class": "of-s", text: s.pass + " of " + c.data.k + " passed" }),
-      s.failed.length ? el("span", {}, s.failed.map(function (id) { return el("span", { "class": "idchip bad", text: id }); })) : null,
+      s.failed.length ? el("span", {}, s.failed.map(function (id) { return el("span", { "class": "idchip bad cut", title: id, text: id }); })) : null,
       el("button", { type: "button", "class": "btn", text: "Open trial " + on, onclick: function () {
         S.runs.picked = otherId; D.trial = on; render();
       } })
