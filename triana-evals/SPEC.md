@@ -1462,3 +1462,38 @@ Python marked externally managed (PEP 668: Homebrew, Debian, Ubuntu). From this 
 - never calls `pip install --user` and never passes `--break-system-packages`;
 - exits non-zero with one `error:` line when `python3 -m venv` fails, naming the missing piece
   (on Debian and Ubuntu, the `python3-venv` package).
+
+### 20.9 Clarifications and two gaps found while building step 16
+
+Readings fixed by the frozen tests:
+
+- Resume: the setting given is "scrubbed" unless `--no-scrub` is passed, and a resume whose setting
+  differs from the run's is refused in both directions. A manifest written before this step (no
+  `scrubbed` key) is the one exception: it resumes as not scrubbed with or without `--no-scrub`.
+- Rejudge: the copy's `judge.jsonl` follows the copied `scrubbed` value. The warning is one line on
+  standard error. A source that is not scrubbed never gives the warning.
+- `withheld` is always present: on `diff` an object with both counts, on `tasks health` a count per
+  flag, on `metrics` one integer (the per-task rows left out). With `--include-held-out` the counts
+  are zero.
+- `judge_cost_reported` is a list of two integers: trials with a judge cost, then trials that made
+  a judge call (a trial made one when its `judge_latency_ms` is not null). In `metrics` both judge
+  cost keys sit in `guardrails`; in `/api/data` they sit on the eval run row.
+- `--scrub-field` together with `--no-scrub`, and an empty `--scrub-field`, are refused with exit 2.
+- `tasks health` text begins `set version V: counted N eval run(s): ID, ...` (`-` when none).
+
+Two gaps closed in this step:
+
+- **Held-out ids in the rest of `diff`.** Unless `--include-held-out` is given, `diff` also leaves
+  held-out tasks out of the per-task rows of its `a` and `b` blocks and out of `only_a` and
+  `only_b`, in text and JSON. `withheld` gains `per_task` (rows left out, counted over both blocks)
+  and `only_a` and `only_b` (ids left out of each list). Totals still use all tasks.
+- **Scrub field names are recorded.** The manifest gains `scrub_fields` (a sorted list, empty when
+  none). `run --resume` applies the recorded names and refuses, with exit 2, a `--scrub-field` set
+  that differs from them; giving none on resume is accepted. `rejudge` copies the list. A manifest
+  without the key reads as an empty list.
+
+Known limit, not fixed: a grader reason gets the email and phone scrub only, so a value of a
+`--scrub-field` key can still appear inside a reason (for example of a `state` grader).
+
+Health scope also changes one step 7 rule: a re-judged copy no longer counts as one more eval run
+in `tasks health`.
