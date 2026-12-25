@@ -1347,3 +1347,9 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   text on the dark surface, each at least 4.5 to 1. Measured: pass on its soft background is 4.21
   and warning on its soft background is 3.76, so two pairs fail until the spec chooses other
   values or limits the rule. `#92938f` (about 3 to 1) is not in the checked pairs.
+- State text, made exact: the brand's pass and warning colours on their own soft backgrounds
+  measure 4.21 and 3.76 to 1, below the rule. So the brand values `#008039` and `#a66d00` stay for
+  dots, squares, borders and chart marks, and text uses one darker step of the same hue: pass text
+  `#006b30` (5.54 on `#cbf4d5`), warning text `#855700` (5.38 on `#ffecc9`); fail text stays
+  `#c90f1a` (4.71 on `#ffdfd9`). The 4.5 rule for state text is tested on these three text values,
+  not on `#008039` and `#a66d00`.
