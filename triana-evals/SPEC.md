@@ -1168,3 +1168,63 @@ Out of scope: labelling, re-running or re-judging from the app, search across tr
   keys inside a line is not specified. The order of lines is the order the calls returned: the
   run's task order for `run`, sorted task id order for `rejudge`.
 - A page id is the literal text `id="NAME"` in the page file, once.
+
+## 18. Eval runs as a list, a run page and a task side panel (step 14)
+
+Why: the owner found the Runs view confusing with three levels stacked on one page (every eval
+run, one run's tasks, one trial). The owner chose a layout from wireframes: the base screen is only
+the list; choosing an eval run opens that run on its own page; choosing a task opens a side panel
+with its trials; choosing a trial shows it in that panel, with a way back at each level.
+Page only: no command, route or data change. Section 17 stays in force unless this section says
+otherwise.
+
+### 18.1 Base screen
+
+The `runs` panel holds only the eval run table (`id="summary"`), full width. Nothing opens below
+it. Each row is a control that opens the run page of that eval run.
+
+### 18.2 Run page
+
+`id="run-page"`, shown in place of the `runs` panel while an eval run is open. The side bar and the
+top strip stay. From top to bottom:
+
+- `id="run-back"`: returns to the base screen. Beside it the eval run id and its settings
+  (`id="run-detail"`, the settings of 17.6).
+- `id="run-metrics"`: one strip of tiles, numbers first: pass rate (with passed of graded), change
+  against the pair's other eval run with the call, trials with no verdict, pass^k, and then, inside
+  `id="time"`, cost, agent time, judge time and the slowest task's time. The per-run bars and the
+  slowest-tasks list of earlier steps are removed.
+- `id="run-tasks-filter"` and `id="run-tasks"` (17.6), full width.
+- `id="run-graders"`: the per-grader table of this eval run, folded shut until opened.
+
+### 18.3 Task side panel
+
+`id="task-panel"`: opens at the right of the run page, about one third of its width, when a task
+row is chosen; the task table keeps the rest. `id="task-panel-close"` closes it. It holds
+`id="trial-detail"`, which has two states:
+
+- Trial list (the state on opening): the task id, trials passed of k, mean time, then
+  `id="trial-picker"`: one entry per planned trial with its verdict and the number of graders that
+  failed, each a control that opens that trial; then `id="trial-other"` (17.6). The list shows for
+  k = 1 too. No conversation text is fetched in this state.
+- Trial open: `id="trial-back"` returns to the trial list. Then `id="trial-graders"`,
+  `id="trial-transcript"` and `id="trial-task"`, in that order, the task folded shut until opened.
+  `/api/trial` is fetched only on entering this state.
+
+Below a panel width that fits both, the side panel covers the task table instead of squeezing it.
+
+### 18.4 Address and going back
+
+- The hash holds `run` only while a run page is open, `task` only while the side panel is open and
+  `trial` only while a trial is open. A hash with `task` and no `trial` opens the trial list.
+- Opening a run, a task or a trial adds a history entry, so the browser's back button steps back
+  one level, as `run-back`, `task-panel-close` and `trial-back` do. The Escape key steps back one
+  level too.
+- Opening the Runs view with no `run` shows the base screen; no eval run is opened by default.
+- In a snapshot, opening an eval run shows the run page with its metrics and
+  `id="drill-unavailable"` in place of the task table and side panel.
+
+### 18.5 Kept
+
+Every id of 17.6 is still present exactly once, as are `summary` and `time`. All fetched text is
+put on the page as text. Wording (15.5), no network, light and dark themes, the held-out rule.
