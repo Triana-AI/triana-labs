@@ -1291,3 +1291,23 @@ were made from them.
 
 The rules of earlier sections: no `http://` or `https://` in the page file, no network, text put
 on the page as text, every id exactly once, wording, light and dark themes.
+
+### 19.7 Palette (added: the owner asked for the brand palette too)
+
+This replaces "Colours ... stay as they are" in the opening of section 19. The page's colour tokens
+take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by value:
+
+- Light theme. Canvas `#f2f4e9` with the brand's dot grid (1px dots, `rgba(164, 167, 147, 0.6)`,
+  26px spacing); cards `#fdfdfb`; secondary surface `#f6f7f0`; text `#0b0c08`, `#3a3b37`,
+  `#686965`, `#92938f`; hairlines `#e1e2dc`, `#cfd0c9`, `#b7b8b0`.
+- Accent: acid green `#d7f144` (strong `#c3de00`), used only as a small signal for the one active
+  thing (the current view in the side bar, the chosen row's edge marker, the live dot), never as a
+  large fill and never as text on a light surface; green-tinted text on light is `#354b00`.
+- State colours, state only: pass `#008039` on `#cbf4d5`, fail `#c90f1a` on `#ffdfd9`, warning and
+  mixed `#a66d00` on `#ffecc9`. No verdict stays neutral ink on a hairline.
+- Dark theme: built from the brand's dark surface `#080a05` with text `#cdcec9`, the same accent,
+  and state colours lightened only as far as needed to read on the dark surface.
+- No blue or indigo anywhere on the page. No gradients other than the dot grid, no glow, no glass.
+  The only shadow is the brand's card shadow. Radii: 4px small, 8px cards, pills for chips and
+  buttons that are pills today.
+- Text keeps a contrast of at least 4.5 to 1 against its surface in both themes.
