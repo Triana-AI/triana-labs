@@ -23,6 +23,7 @@ from conftest import (
     make_task,
     seed_tasks,
     snapshot,
+    without_data_uris,
     write_agent,
 )
 from step9_support import (
@@ -280,7 +281,7 @@ def test_grid_lists_only_tune_and_regression_tasks(built: tuple[Path, dict[str, 
 def test_held_out_task_never_appears_by_id(
     world: World, tmp_path: Path, built: tuple[Path, dict[str, Any]]
 ) -> None:
-    assert HELD not in built[0].read_text(encoding="utf-8")
+    assert HELD not in without_data_uris(built[0].read_text(encoding="utf-8"))
     out = tmp_path / "d.html"
     r = dashboard("--set", world.set_dir, "--out", out, "--json")
     assert HELD not in r.stdout
@@ -329,7 +330,7 @@ def test_no_conversation_reply_reason_question_or_command_text(tmp_path: Path) -
     out = tmp_path / "d.html"
     shown = dashboard("--set", set_dir, "--out", out, "--json")
     assert shown.returncode == 0, shown.stderr
-    for text in (out.read_text(encoding="utf-8"), shown.stdout):
+    for text in (without_data_uris(out.read_text(encoding="utf-8")), shown.stdout):
         assert "ZQX" not in text
         assert "zqxcmd" not in text
     assert data_of(out)["sets"][0]["runs"][0]["judge_identity"] is not None

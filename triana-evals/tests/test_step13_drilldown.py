@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
-from conftest import cli, read_jsonl, stored_tasks
+from conftest import cli, read_jsonl, stored_tasks, without_data_uris
 from step7_support import sha12
 from step12_support import App, Reply, http
 from step13_support import (
@@ -228,7 +228,8 @@ def test_data_holds_no_text_reasons_commands_or_held_out_names(drill: Drill, app
     snapshot = drill.base / "snapshot.html"
     r = cli("dashboard", *drill.set_args(), "--out", snapshot)
     assert r.returncode == 0, r.stderr
-    for text in (served, snapshot.read_text(encoding="utf-8"), fetch(app, "/").text):
+    for raw in (served, snapshot.read_text(encoding="utf-8"), fetch(app, "/").text):
+        text = without_data_uris(raw)
         for word in (*SENTINELS, *HELD_NAMES):
             assert word not in text, word
         for command in (drill.agent, drill.judge_a, drill.judge_b):

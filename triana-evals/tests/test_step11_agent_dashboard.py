@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import cli, trial_rows
+from conftest import cli, trial_rows, without_data_uris
 from step9_support import dashboard, data_of
 from step10_support import HELD, HELD_TAG, health_json
 from step11_support import agree_totals, build_sets, mk, same_runs
@@ -344,11 +344,12 @@ def test_agreement_sums_over_checks_and_leaves_stale_labels_out(built: Built) ->
 
 
 def test_held_out_ids_and_private_text_stay_out_of_the_file(built: Built) -> None:
-    assert HELD not in built.text
-    assert HELD_TAG not in built.text
+    text = without_data_uris(built.text)
+    assert HELD not in text
+    assert HELD_TAG not in text
     for marker in ("ZQXCONV", "ZQXREPLY", "ZQXVALUE", "ZQXQUESTION", "ZQXJREASON", "ZQXERRDETAIL"):
-        assert marker not in built.text
-    assert "zqxcmd" not in built.text.lower()
+        assert marker not in text
+    assert "zqxcmd" not in text.lower()
 
 
 def test_new_fields_hold_no_task_ids(built: Built) -> None:

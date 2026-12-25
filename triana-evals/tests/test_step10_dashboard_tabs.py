@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import cli, error_rows, trial_rows
+from conftest import cli, error_rows, trial_rows, without_data_uris
 from step9_support import dashboard, data_of
 from step10_support import (
     HELD,
@@ -503,14 +503,14 @@ def test_error_reasons_never_hold_detail_text(built: Built) -> None:
 
 
 def test_no_conversation_reply_reason_question_or_detail_text_anywhere(built: Built) -> None:
-    for text in (built.text, built.stdout):
+    for text in (without_data_uris(built.text), built.stdout):
         assert "zqx" not in text.lower()
 
 
 def test_check_reason_and_question_text_from_the_other_sets_is_absent(built: Built) -> None:
     # The `contains` reason in set C reads "text does not contain 'sorry'"; "Is it polite?" is a
     # judge question; "agent broke" is an error detail.
-    for text in (built.text, built.stdout):
+    for text in (without_data_uris(built.text), built.stdout):
         assert "does not contain" not in text
         assert "Is it polite?" not in text
         assert "agent broke" not in text
@@ -519,7 +519,7 @@ def test_check_reason_and_question_text_from_the_other_sets_is_absent(built: Bui
 
 @pytest.mark.parametrize("secret", [HELD, HELD_TAG, HELD_CHECK])
 def test_held_out_names_are_absent_from_the_whole_file(built: Built, secret: str) -> None:
-    assert secret not in built.text
+    assert secret not in without_data_uris(built.text)
     assert secret not in built.stdout
 
 

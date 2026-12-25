@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -13,6 +14,12 @@ from typing import Any
 import pytest
 
 SCHEMA = "triana-evals/1"
+
+
+def without_data_uris(text: str) -> str:
+    """The page with its `data:` URI payloads (embedded fonts and icon, SPEC 19) cut out, so a
+    short canary or id searched for in the whole file cannot match inside base64 by chance."""
+    return re.sub(r"data:[^\"')\s]+", "", text)
 
 
 @dataclass

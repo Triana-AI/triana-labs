@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import cli, planned_run, snapshot, write_json
+from conftest import cli, planned_run, snapshot, without_data_uris, write_json
 from step9_support import dashboard, data_of
 from step10_support import HELD, HELD_TAG, stamp
 from step11_support import build_sets, mk, same_runs
@@ -248,8 +248,8 @@ def test_page_is_served_without_embedded_data(tmp_path: Path) -> None:
             r'<script[^>]*id="triana-evals-data"[^>]*>(.*?)</script>', text, re.DOTALL
         )
         assert data_element is None or data_element.group(1).strip() == ""
-        assert "zzrunone" not in text
-        assert "zzsuiteone" not in text
+        assert "zzrunone" not in without_data_uris(text)
+        assert "zzsuiteone" not in without_data_uris(text)
         assert "api/data" in text
         assert "http://" not in text and "https://" not in text
 
@@ -411,7 +411,7 @@ def test_coverage_counts(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stderr
     assert data_of(out)["sets"][0]["coverage"] == EXPECTED_COVERAGE
     # the held-out task is counted (Legal) and never named
-    assert "zzcovheld" not in out.read_text(encoding="utf-8")
+    assert "zzcovheld" not in without_data_uris(out.read_text(encoding="utf-8"))
 
 
 def test_coverage_with_no_categories_is_zero_of_zero(tmp_path: Path) -> None:
@@ -526,7 +526,8 @@ def test_served_data_equals_the_embedded_data(big: Big) -> None:
 
 
 def test_privacy_and_held_out_rules_hold_for_the_file_and_the_api(big: Big) -> None:
-    for text in (big.text, big.served_page, big.served):
+    for page_text in (big.text, big.served_page, big.served):
+        text = without_data_uris(page_text)
         assert HELD not in text
         assert HELD_TAG not in text
         for marker in MARKERS:
