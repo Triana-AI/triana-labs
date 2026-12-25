@@ -377,6 +377,7 @@ td.marks .tag { margin: 1px 3px 1px 0; }
 .run-detail .note { min-width: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .metrics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin: 0 0 14px; }
 .mgroup { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.mgroup.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .mgroup .t-value .num { font-size: 26px; }
 .mgroup .t-value .num.word { font-size: 20px; }
 .run-body { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -481,7 +482,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
   .task-panel { position: absolute; top: 0; right: 0; width: min(100%, 560px); max-height: none; min-height: 100%; z-index: 4; border-color: var(--ink-2); box-shadow: var(--shadow); }
 }
 @container (max-width: 640px) {
-  .mgroup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mgroup, .mgroup.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @media (forced-colors: active) { .tile, .card, .panel { border: 1px solid CanvasText; } }
@@ -567,7 +568,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
         </div>
         <div class="metrics" id="run-metrics">
           <div class="mgroup" id="run-metrics-main"></div>
-          <div class="mgroup" id="time"></div>
+          <div class="mgroup five" id="time"></div>
         </div>
         <div class="run-body" id="run-body">
           <div class="panel run-tasks-box" id="run-tasks-box">
@@ -623,6 +624,8 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
   var FLAG_WORDS = { always_pass: "always passes", always_fail: "always fails", half_pass: "passes about half", never_run: "never ran" };
   var PART_WORDS = { tune: "everyday", held_out: "held-out", regression: "regression" };
   var CALL_WORDS = { better: "Better", worse: "Worse", cannot_tell: "Cannot tell", unknown: "Not enough data" };
+  // The title the command line uses when none is given; the side bar shows only another title.
+  var DEFAULT_TITLE = "@@DEFAULT_TITLE@@";
 
   var S = {
     data: null, mode: "snapshot", fetchedAt: null,
@@ -1690,7 +1693,8 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
       r.run_id === S.b ? el("span", { "class": "tag judge", text: "after" }) : null,
       r.run_id === set.baseline_run_id ? el("span", { "class": "tag good", text: "baseline" }) : null,
       r.rejudged_from ? el("span", { "class": "tag warnt", title: "Re-graded from " + r.rejudged_from + " with another model judge: the agent replies are the same", text: "judge changed" }) : null,
-      r.status !== "complete" ? el("span", { "class": "tag bad", text: r.status }) : null
+      r.status !== "complete" ? el("span", { "class": "tag bad", text: r.status }) : null,
+      r.scrubbed === false ? el("span", { "class": "tag warnt", title: "Saved with --no-scrub, or before saved runs were scrubbed: replies, tool calls and reasons may hold emails and phone numbers", text: "not scrubbed" }) : null
     ].concat(!warns ? [] : set.warnings.filter(function (w) { return w.run_id === r.run_id && w.code !== "run_incomplete"; }).map(function (w) {
       return hoverHelp(el("span", { "class": "tag warnt", tabindex: "0", text: w.code === "single_trial" ? "k = 1" : w.code === "high_error_rate" ? "no verdict > 10%" : "judge not pinned" }), warningText(set, w));
     }));
@@ -1843,8 +1847,15 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
         sub: reasons.length ? reasons.map(function (k) { return k.replace(/_/g, " ") + " (" + r.error_reasons[k] + ")"; }).join(" \u00b7 ") : "none" }),
       tile({ label: "pass^k", value: isNum(r.pass_hat_k) ? f1(r.pass_hat_k) : "\u2014", unit: isNum(r.pass_hat_k) ? "%" : "", sub: "k = " + r.k })
     ]);
+    var jc = r.judge_cost_reported, judged = jc[1] > 0, judgeCost = isNum(r.judge_cost_usd) ? r.judge_cost_usd : 0;
+    var wall = isNum(r.wall_seconds) ? r.wall_seconds * 1000 : null, wd = dur(wall);
+    var spent = (isNum(t.agent_ms_total) ? t.agent_ms_total : 0) + (isNum(t.judge_ms_total) ? t.judge_ms_total : 0);
     fill("time", [
-      tile({ label: "Cost", value: money(r.cost_usd_total), sub: "total reported" }),
+      tile({ label: "Cost", value: money(r.cost_usd_total + judgeCost),
+        sub: "agent " + money(r.cost_usd_total) + " \u00b7 " + (!judged ? "no judge calls" : jc[0] === 0 ? "judge cost not reported" : "judge " + money(judgeCost) + (jc[0] < jc[1] ? " (" + jc[0] + " of " + jc[1] + " trials)" : "")),
+        help: "Agent cost plus model judge cost, over the trials that reported one." }),
+      tile({ label: "Wall time", value: wd[0], unit: wd[1], sub: wall === null ? "not ended" : "agent + judge " + durText(spent),
+        help: "End minus start of the eval run. A large gap to agent plus judge time is time spent outside the two." }),
       tile({ label: "Agent time", value: ad[0], unit: ad[1], sub: isNum(t.agent_ms_median) ? "median " + durText(t.agent_ms_median) + " per trial" : "not reported" }),
       tile({ label: "Judge time", value: jd[0], unit: jd[1], sub: r.judge_identity ? plural(t.judge_reported, "trial") + " reported" : "no model judge" }),
       tile({ label: "Slowest task", value: sd[0], unit: sd[1], sub: slow ? "mean \u00b7 " + slow.task_id : "not reported" })
@@ -2149,7 +2160,9 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
     $("source-dot").className = "dot" + (live ? " live" : "");
     fill("source-text", [live ? "live \u00b7 " + (S.fetchedAt ? S.fetchedAt.toLocaleTimeString() : "") : "snapshot \u00b7 " + when(S.data && S.data.generated_at, true)]);
     $("refresh").hidden = !live;
-    $("title-text").textContent = S.data ? S.data.title : "";
+    var custom = S.data && S.data.title !== DEFAULT_TITLE;
+    $("title-text").textContent = custom ? S.data.title : "";
+    $("title-text").hidden = !custom;
     if (S.data) { document.title = S.data.title; }
   }
   function useData(data) {
