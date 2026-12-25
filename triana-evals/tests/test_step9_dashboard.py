@@ -154,7 +154,7 @@ def test_file_is_self_contained(built: tuple[Path, dict[str, Any]]) -> None:
     assert "http://" not in text
     assert "https://" not in text
     assert not re.search(r"<script[^>]*\bsrc\s*=", text, re.IGNORECASE)
-    assert not re.search(r"<link\b", text, re.IGNORECASE)
+    assert not re.search(r"<link\b(?![^>]*\brel\s*=\s*[\"']?icon)", text, re.IGNORECASE)
     assert "@import" not in text
 
 

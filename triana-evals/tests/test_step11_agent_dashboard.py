@@ -401,7 +401,7 @@ def test_file_is_still_self_contained(built: Built) -> None:
     assert "http://" not in built.text
     assert "https://" not in built.text
     assert not re.search(r"<script[^>]*\bsrc\s*=", built.text, re.IGNORECASE)
-    assert not re.search(r"<link\b", built.text, re.IGNORECASE)
+    assert not re.search(r"<link\b(?![^>]*\brel\s*=\s*[\"']?icon)", built.text, re.IGNORECASE)
     assert built.text.count('id="triana-evals-data"') == 1
 
 

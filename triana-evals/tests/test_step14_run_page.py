@@ -212,7 +212,7 @@ def test_the_page_is_still_self_contained(page: tuple[str, Markup]) -> None:
     assert "http://" not in text
     assert "https://" not in text
     assert not re.search(r"<script[^>]*\bsrc\s*=", text, re.IGNORECASE)
-    assert not re.search(r"<link\b", text, re.IGNORECASE)
+    assert not re.search(r"<link\b(?![^>]*\brel\s*=\s*[\"']?icon)", text, re.IGNORECASE)
 
 
 def visible_text(html: str) -> str:

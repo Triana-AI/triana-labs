@@ -1311,3 +1311,33 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   The only shadow is the brand's card shadow. Radii: 4px small, 8px cards, pills for chips and
   buttons that are pills today.
 - Text keeps a contrast of at least 4.5 to 1 against its surface in both themes.
+
+### 19.6 Clarifications for step 15
+
+- The page icon is a `<link rel="icon">` with a `data:image/svg+xml` href. The file may not hold
+  the text `http://` (19.5), but an SVG image needs its `xmlns` to render, so the data URI must be
+  base64 or percent-encoded in a way that does not write the namespace URL out in the page file.
+  The test decodes the URI and requires `xmlns="http://www.w3.org/2000/svg"` in the decoded SVG.
+- Earlier tests forbade any `<link>` in the page. They now forbid every `<link>` except
+  `rel="icon"`.
+- Static icons: every `<svg>` in the markup other than `brand-mark` has `viewBox="0 0 256 256"`
+  and `fill="currentColor"`, and is either `aria-hidden="true"` or has an accessible name
+  (`aria-label` or `role="img"`).
+- Icons built by script: a view box written in the script as a complete literal of four numbers
+  (`viewBox: "0 0 256 256"`, `setAttribute("viewBox", ...)`, `viewBox="..."` inside a string) must
+  be `0 0 256 256`. A view box assembled at run time from numbers (the charts, for example
+  `"0 0 " + W + " " + H`) is not a complete literal and is not checked.
+- Glyphs: the banned glyphs are looked for in the visible text (character references decoded), in
+  the script after `\uXXXX` escapes are decoded (comments included), in the CSS (including CSS
+  escapes such as `\2192`) and in attribute values. Dashes, the minus sign, the middle dot and the
+  plus-minus sign are not banned.
+- Fonts: each `@font-face` has a WOFF2 `data:` URI. Every font-family declaration, every
+  `--font-*` custom property and every `font` shorthand, with `var()` resolved, has a brand family
+  first and at least one more family after it. Each embedded font equals a `.woff2` file under
+  `assets/fonts/` whose name contains its family name (spaces ignored, any case).
+- Palette (19.7): each listed colour value appears in the CSS; no colour in the CSS or the script
+  has a hue of 195 to 285 degrees with a saturation of 0.2 or more; the only gradient is the
+  radial dot grid; no `backdrop-filter`, `text-shadow`, `drop-shadow` or `blur(`. The 4.5 to 1
+  contrast rule is not tested: the listed light text colour `#92938f` is about 3 to 1 on the card
+  colour `#fdfdfb`, so the spec needs to say where that colour may carry text.
+
