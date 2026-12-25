@@ -1358,7 +1358,7 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   CSS, an inline style, or a `color` style written in the script. Other properties (`border-color`,
   `background`, `stroke`, `fill`, `outline`) may use it. SVG `fill` and `stroke` attributes are not
   `color` properties.
-- Contrast and state text: the pairs are checked on the fixed values the spec names (state text
-  `#008039`, `#c90f1a` and `#a66d00` on `#cbf4d5`, `#ffdfd9` and `#ffecc9`). Pass and warning
-  measure 4.21 and 3.76, so they fail until the spec fixes those state text values.
-
+- Contrast and state text: the pairs are checked on the text values of "State text, made exact"
+  (19.7): pass `#006b30` on `#cbf4d5`, fail `#c90f1a` on `#ffdfd9`, warning `#855700` on
+  `#ffecc9`, each at least 4.5 to 1 (5.54, 4.71 and 5.38). The dot and border values `#008039` and
+  `#a66d00`, and the text values `#006b30` and `#855700`, must each appear in the CSS.

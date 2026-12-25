@@ -484,8 +484,8 @@ BRAND_COLOURS = {
     "ink": "#0b0c08", "ink 2": "#3a3b37", "ink 3": "#686965", "ink 4": "#92938f",
     "hairline 1": "#e1e2dc", "hairline 2": "#cfd0c9", "hairline 3": "#b7b8b0",
     "accent": "#d7f144", "accent strong": "#c3de00", "accent text": "#354b00",
-    "pass": "#008039", "pass tint": "#cbf4d5", "fail": "#c90f1a", "fail tint": "#ffdfd9",
-    "warning": "#a66d00", "warning tint": "#ffecc9", "dark surface": "#080a05",
+    "pass": "#008039", "pass text": "#006b30", "pass tint": "#cbf4d5", "fail": "#c90f1a", "fail tint": "#ffdfd9",
+    "warning": "#a66d00", "warning text": "#855700", "warning tint": "#ffecc9", "dark surface": "#080a05",
     "dark text": "#cdcec9",
 }  # fmt: skip
 
@@ -556,9 +556,9 @@ def contrast(fg: str, bg: str) -> float:
 LIGHT_SURFACES = ("#f2f4e9", "#fdfdfb", "#f6f7f0")
 CONTRAST_PAIRS = [
     *[(ink, bg) for ink in ("#0b0c08", "#3a3b37", "#686965") for bg in LIGHT_SURFACES],
-    ("#008039", "#cbf4d5"),
+    ("#006b30", "#cbf4d5"),
     ("#c90f1a", "#ffdfd9"),
-    ("#a66d00", "#ffecc9"),
+    ("#855700", "#ffecc9"),
     ("#cdcec9", "#080a05"),
 ]
 
