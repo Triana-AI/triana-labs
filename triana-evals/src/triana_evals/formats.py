@@ -304,9 +304,13 @@ class RunManifest(Model):
     ended_at: str | None
     status: Literal["running", "complete"]
     rejudged_from: str | None = None
-    scrubbed: bool = False
-    """Whether saved text was scrubbed (SPEC section 20.1). Manifests written before step 16
-    have no such key and read as not scrubbed."""
+    scrubbed: bool | None = None
+    """Whether saved text was scrubbed (SPEC section 20.1). None only in a manifest written
+    before step 16, which has no such key: it reads as not scrubbed and resumes as not scrubbed
+    whatever `--no-scrub` says (SPEC section 20.9)."""
+    scrub_fields: list[str] = []
+    """The sorted `--scrub-field` names (SPEC section 20.9); empty when none, and in manifests
+    written before the key existed."""
 
 
 class ChangelogLine(Model):

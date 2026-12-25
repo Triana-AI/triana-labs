@@ -23,8 +23,10 @@ the short working guide. It is for any coding agent, from any provider.
 4. **Change tasks only through `tasks add / edit / retire`, with a real reason.** Never loosen a
    check so that a run passes.
 5. **Do not read held-out failures.** `show` withholds them, and `diff`, `tasks health` and `metrics`
-   leave out the ids of held-out tasks and give only how many they left out, under `withheld`. Do
-   not pass `--include-held-out` unless the human asks.
+   leave out the ids of held-out tasks and give only how many they left out, under `withheld`. In
+   `diff` that covers the flip lists, the per-task rows of both eval runs and `only_a` / `only_b`;
+   the totals and the paired difference still use every task. Do not pass `--include-held-out`
+   unless the human asks.
 6. **Label honestly.** `--who` names who really graded. If you grade, use a name that says a model
    did it. Never record your grade under a person's name.
 7. **Nothing private goes into Git.** Real traces, model outputs, run folders and credentials stay
@@ -57,8 +59,12 @@ json.dump({"reply": reply, "tool_calls": [], "cost_usd": 0.0, "latency_ms": 1}, 
   numbers with `[email]` and `[phone]` in everything it saves: the reply, tool call arguments and
   results, end state, grader reasons, `judge.jsonl` and error details. `--scrub-field NAME` also
   replaces the value of every key `NAME` in saved tool calls and end state with `[scrubbed]`.
-  `--no-scrub` saves everything as it came; use it only when the human asks. `run --resume` keeps
-  the run's setting and refuses the other one. The app marks a run that is not scrubbed.
+  `--no-scrub` saves everything as it came; use it only when the human asks. The manifest records
+  `scrubbed` and the sorted `scrub_fields`. `run --resume` keeps the run's setting and its field
+  names: it refuses the other setting and a different set of `--scrub-field` names, and accepts
+  none. An eval run made before saved runs were scrubbed resumes as not scrubbed, with or without
+  `--no-scrub`. `rejudge` copies both. A grader reason gets only the email and phone scrub, so a
+  `--scrub-field` value can still appear in a reason. The app marks a run that is not scrubbed.
 - Report `cost_usd` and `latency_ms` when you can. Report `tool_calls` as
   `[{name, arguments, result}]` and `end_state` if the tasks use `tool_*` or `state` checks.
 - Call the agent the way production calls it: same prompt, same tools, same model route. Say in the

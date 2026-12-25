@@ -170,15 +170,16 @@ def start_run(
         ended_at=None,
         status="running",
         scrubbed=saved.enabled,
+        scrub_fields=sorted(set(saved.fields)),
     )
     directory.mkdir(parents=True)
     _write_manifest(directory, manifest)
     return _finish(set_dir, manifest, selected, done=set(), sockets=sockets, saved=saved)
 
 
-def resume_run(set_dir: Path, run_id: str, sockets: RunSockets, saved: SavedScrub) -> Summary:
+def resume_run(set_dir: Path, run_id: str, sockets: RunSockets, given: SavedScrub) -> Summary:
     """Run every (task, trial) of the manifest that has no trial row yet, with the run's own
-    scrub setting: a different one is refused."""
+    scrub setting and field names: a different one is refused."""
     check_run_id(run_id)
     directory = run_dir(set_dir, run_id)
     path = directory / MANIFEST
@@ -186,7 +187,7 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets, saved: SavedScru
         raise InputError(f"no run {run_id!r} to resume")
     manifest = parse_model(RunManifest, read_json_object(path), str(path))
     check_same_sockets(manifest, sockets)
-    check_same_scrub(manifest, saved)
+    saved = recorded_scrub(manifest, given)
     tasks = store.load_tasks(set_dir)
     current = store.set_version(tasks)
     if current != manifest.set_version:
@@ -199,23 +200,34 @@ def resume_run(set_dir: Path, run_id: str, sockets: RunSockets, saved: SavedScru
     pending = [(t.id, i) for t in selected for i in range(manifest.k) if (t.id, i) not in done]
     if not pending and manifest.status == "complete":
         return summarize(run_id, directory)
-    manifest = manifest.model_copy(update={"status": "running", "ended_at": None})
+    manifest = manifest.model_copy(
+        update={"status": "running", "ended_at": None, "scrubbed": saved.enabled}
+    )
     _write_manifest(directory, manifest)
     return _finish(set_dir, manifest, selected, done=done, sockets=sockets, saved=saved)
 
 
-def check_same_scrub(manifest: RunManifest, saved: SavedScrub) -> None:
-    """One run is saved one way: a scrubbed run resumes scrubbed, a `--no-scrub` run with
-    `--no-scrub`. A manifest from before step 16 reads as not scrubbed."""
-    if saved.enabled == manifest.scrubbed:
-        return
-    if manifest.scrubbed:
+def recorded_scrub(manifest: RunManifest, given: SavedScrub) -> SavedScrub:
+    """The scrub setting a resume uses: the run's own (SPEC sections 20.1 and 20.9). A scrubbed
+    run resumes scrubbed and a `--no-scrub` run with `--no-scrub`; a manifest from before step 16
+    (no `scrubbed` key) resumes as not scrubbed either way. The recorded field names are applied;
+    `--scrub-field` may be left out on resume, but a different set of names is refused."""
+    enabled = manifest.scrubbed is True
+    if manifest.scrubbed is not None and given.enabled != enabled:
+        if enabled:
+            raise InputError(
+                f"run {manifest.run_id!r} saves scrubbed text; resume it without --no-scrub"
+            )
         raise InputError(
-            f"run {manifest.run_id!r} saves scrubbed text; resume it without --no-scrub"
+            f"run {manifest.run_id!r} saves text that is not scrubbed; resume it with --no-scrub"
         )
-    raise InputError(
-        f"run {manifest.run_id!r} saves text that is not scrubbed; resume it with --no-scrub"
-    )
+    recorded = manifest.scrub_fields
+    if given.fields and set(given.fields) != set(recorded):
+        raise InputError(
+            f"run {manifest.run_id!r} scrubs the fields {', '.join(recorded) or '(none)'}; "
+            "resume it with those --scrub-field names, or with none"
+        )
+    return SavedScrub(enabled=enabled, fields=tuple(recorded))
 
 
 def check_same_sockets(manifest: RunManifest, sockets: RunSockets) -> None:
@@ -398,9 +410,10 @@ def rejudge_run(
         ended_at=None,
         status="running",
         rejudged_from=source_id,
-        scrubbed=source.manifest.scrubbed,
+        scrubbed=source.manifest.scrubbed is True,
+        scrub_fields=source.manifest.scrub_fields,
     )
-    saved = SavedScrub(enabled=source.manifest.scrubbed, fields=())
+    saved = SavedScrub(enabled=manifest.scrubbed is True, fields=tuple(manifest.scrub_fields))
     directory.mkdir(parents=True)
     _write_manifest(directory, manifest)
     by_id = {task.id: task for task in tasks}

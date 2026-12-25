@@ -528,15 +528,18 @@ Why: a second blind trial (a fresh coding agent with only `AGENT.md`) judged thr
 correctly, and its friction log showed places where the tool broke its own promises or misled. The
 owner asked for all of them fixed before a first release.
 
-Built (SPEC section 20, commits 4127635, f933df5 and the install commit that adds this entry):
+Built (SPEC section 20, commits 4127635, f933df5, b3642d1, and the SPEC 20.9 commit that updates
+this entry):
 
 - `run` and `run --resume` scrub what they save, after grading: the transcript, grader reasons,
   `judge.jsonl` and error details. `--scrub-field NAME` and `--no-scrub` on `run`; the manifest
-  gains `scrubbed`; a resume with the other setting is refused. `rejudge` copies the setting and
-  warns once when a saved reply holds a placeholder. The app marks an eval run that is not
-  scrubbed.
+  gains `scrubbed` and the sorted `scrub_fields`; a resume with the other setting or a different
+  set of field names is refused, and a manifest from before this step resumes as not scrubbed.
+  `rejudge` copies the setting and the field names, and warns once when a saved reply holds a
+  placeholder. The app marks an eval run that is not scrubbed.
 - `diff`, `tasks health` and `metrics` leave out held-out task ids unless `--include-held-out` is
-  given, and count what they left out under `withheld`.
+  given, and count what they left out under `withheld`. In `diff` this covers the flip lists, the
+  per-task rows of both sides and `only_a` / `only_b` (SPEC 20.9).
 - The default pair is never a re-judged copy and prefers a run with a different agent.
 - `tasks health` and the app's health counts leave out re-judged copies; `tasks health --label`.
 - The judge socket may report `cost_usd`. Trial rows gain `judge_cost_usd`; `metrics` and

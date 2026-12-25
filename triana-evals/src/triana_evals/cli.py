@@ -1143,6 +1143,13 @@ def render_diff(report: dict[str, Any]) -> str:
         f"only in A: {', '.join(report['only_a']) or '-'}; "
         f"only in B: {', '.join(report['only_b']) or '-'}"
     )
+    withheld = report["withheld"]
+    if withheld["only_a"] or withheld["only_b"] or withheld["per_task"]:
+        header += (
+            f"\nwithheld: {withheld['only_a']} held-out task(s) only in A, {withheld['only_b']} "
+            f"only in B, {withheld['per_task']} per-task row(s); the totals keep them "
+            "(use --include-held-out to name them)"
+        )
     lines = [render_call(report), header]
     lines += [f"warning: {code}" for code in report["warnings"]]
     for tag, run in (("A", a), ("B", b)):

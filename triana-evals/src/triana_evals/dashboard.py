@@ -393,7 +393,7 @@ def run_data(
         "cost_usd_total": guard["cost_usd_total"],
         "judge_cost_usd": guard["judge_cost_usd"],
         "judge_cost_reported": guard["judge_cost_reported"],
-        "scrubbed": manifest.scrubbed,
+        "scrubbed": manifest.scrubbed is True,
         "time": {
             **metrics.time_totals(run.trials),
             "slowest": metrics.slowest_tasks(run.trials, shown_ids),
