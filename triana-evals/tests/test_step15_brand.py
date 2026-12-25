@@ -8,7 +8,6 @@ and script are read with regular expressions, which is as far as a static check 
 from __future__ import annotations
 
 import base64
-import colorsys
 import re
 import subprocess
 import sys
@@ -502,33 +501,72 @@ def test_the_dot_grid_is_the_brands(page: tuple[str, Page]) -> None:
     assert "26px" in css
 
 
-def to_rgb(value: str) -> tuple[float, float, float] | None:
-    hexed = re.fullmatch(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?", value)
-    if hexed:
-        h = hexed.group(1)
-        h = "".join(c * 2 for c in h) if len(h) == 3 else h
-        return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
-    return None
+def hex_channels(value: str) -> tuple[int, int, int]:
+    h = value.lstrip("#")
+    h = "".join(c * 2 for c in h) if len(h) in (3, 4) else h
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-def every_colour(page: tuple[str, Page]) -> list[str]:
+def blue_colours(page: tuple[str, Page]) -> tuple[int, list[str]]:
+    """(colours scanned, blue ones). `data:` payloads are left out. The rule (SPEC 19.6): hex and
+    rgb()/rgba() are blue when the blue channel exceeds both red and green by more than 24;
+    hsl() when the hue is 200 to 290 degrees with saturation of 20% or more; oklch() when the hue
+    is 200 to 290 with chroma of 0.04 or more."""
     text = css_of(page) + "\n" + script_of(page)
-    found = re.findall(r"#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b", text)
+    text = re.sub(r"data:[^\"')\s]+", "", text)
+    scanned = 0
+    blue: list[str] = []
+    for value in re.findall(r"#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3,4}\b", text):
+        scanned += 1
+        r, g, b = hex_channels(value)
+        if b - r > 24 and b - g > 24:
+            blue.append(value)
     for r, g, b in re.findall(r"rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)", text):
-        found.append(f"#{int(r):02x}{int(g):02x}{int(b):02x}")
-    return found
+        scanned += 1
+        if int(b) - int(r) > 24 and int(b) - int(g) > 24:
+            blue.append(f"rgb({r}, {g}, {b})")
+    for hue, sat in re.findall(r"hsla?\(\s*([\d.]+)(?:deg)?[,\s]+([\d.]+)%", text):
+        scanned += 1
+        if 200 <= float(hue) <= 290 and float(sat) >= 20:
+            blue.append(f"hsl({hue} {sat}%)")
+    for chroma, hue in re.findall(r"oklch\(\s*[\d.%]+\s+([\d.]+)\s+([\d.]+)", text):
+        scanned += 1
+        if 200 <= float(hue) <= 290 and float(chroma) >= 0.04:
+            blue.append(f"oklch({chroma} {hue})")
+    return scanned, blue
 
 
 def test_no_blue_or_indigo_anywhere(page: tuple[str, Page]) -> None:
-    """A colour counts as blue or indigo when its hue is 195 to 285 degrees and it is visibly
-    coloured (saturation of at least 0.2)."""
-    colours = every_colour(page)
-    assert colours
-    for value in colours:
-        rgb = to_rgb(value)
-        assert rgb is not None
-        hue, light, sat = colorsys.rgb_to_hls(*rgb)
-        assert not (195 <= hue * 360 <= 285 and sat >= 0.2 and 0.05 < light < 0.97), value
+    scanned, blue = blue_colours(page)
+    assert scanned
+    assert not blue, blue
+
+
+def luminance(value: str) -> float:
+    parts = [c / 255 for c in hex_channels(value)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def contrast(fg: str, bg: str) -> float:
+    hi, lo = sorted((luminance(fg), luminance(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+LIGHT_SURFACES = ("#f2f4e9", "#fdfdfb", "#f6f7f0")
+CONTRAST_PAIRS = [
+    *[(ink, bg) for ink in ("#0b0c08", "#3a3b37", "#686965") for bg in LIGHT_SURFACES],
+    ("#008039", "#cbf4d5"),
+    ("#c90f1a", "#ffdfd9"),
+    ("#a66d00", "#ffecc9"),
+    ("#cdcec9", "#080a05"),
+]
+
+
+@pytest.mark.parametrize(("fg", "bg"), CONTRAST_PAIRS)
+def test_the_brand_text_pairs_reach_4_5_to_1(fg: str, bg: str) -> None:
+    """A guard on the spec's claim, on its fixed values (SPEC 19.7)."""
+    assert contrast(fg, bg) >= 4.5, f"{fg} on {bg}: {contrast(fg, bg):.2f}"
 
 
 def test_no_gradient_but_the_dot_grid(page: tuple[str, Page]) -> None:

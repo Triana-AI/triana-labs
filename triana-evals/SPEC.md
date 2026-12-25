@@ -1335,13 +1335,15 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   `--font-*` custom property and every `font` shorthand, with `var()` resolved, has a brand family
   first and at least one more family after it. Each embedded font equals a `.woff2` file under
   `assets/fonts/` whose name contains its family name (spaces ignored, any case).
-- Palette (19.7): each listed colour value appears in the CSS; no colour in the CSS or the script
-  has a hue of 195 to 285 degrees with a saturation of 0.2 or more; the only gradient is the
-  radial dot grid; no `backdrop-filter`, `text-shadow`, `drop-shadow` or `blur(`. The 4.5 to 1
-  contrast rule is not tested: the listed light text colour `#92938f` is about 3 to 1 on the card
-  colour `#fdfdfb`, so the spec needs to say where that colour may carry text.
-
-- Contrast, made exact: the 4.5 to 1 rule covers text in `#0b0c08`, `#3a3b37` and `#686965` on the
-  three light surfaces, state text on its soft background, and `#cdcec9` on `#080a05`. The faint
-  ink `#92938f` (about 3 to 1 on cards) carries no text: it is for rules, dots, disabled marks and
-  placeholder strokes only. Text that is faint today moves to `#686965`.
+- Palette (19.7): each listed colour value appears in the CSS (case-insensitive). Blue or
+  indigo, scanned over every colour literal in the CSS and the script with `data:` payloads left
+  out: hex and `rgb()` or `rgba()` are blue when the blue channel exceeds both red and green by
+  more than 24; `hsl()` when the hue is 200 to 290 degrees with saturation of 20% or more;
+  `oklch()` when the hue is 200 to 290 with chroma of 0.04 or more. The only gradient is the radial
+  dot grid (26px, the brand dot colour). No `backdrop-filter`, `text-shadow`, `drop-shadow` or
+  `blur(`.
+- Contrast (19.7) is checked on the fixed brand values, as a guard on the spec: the three ink
+  colours on the three light surfaces, pass, fail and warning on their soft backgrounds, and dark
+  text on the dark surface, each at least 4.5 to 1. Measured: pass on its soft background is 4.21
+  and warning on its soft background is 3.76, so two pairs fail until the spec chooses other
+  values or limits the rule. `#92938f` (about 3 to 1) is not in the checked pairs.
