@@ -57,6 +57,15 @@ json.dump({"reply": reply, "tool_calls": [], "cost_usd": 0.0, "latency_ms": 1}, 
 - Call the agent the way production calls it: same prompt, same tools, same model route. Say in the
   run `--note` anything that differs.
 - Keep the wrapper outside the tool's source. A new agent must need zero changes to the tool.
+- **Smoke-test the wrapper by hand before any run.** Pipe one request into it and read the answer:
+
+  ```sh
+  echo '{"schema":"triana-evals/1","socket":"agent","trial_id":"t/x/0","reset":true,"task_id":"x","context":null,"messages":[{"role":"user","text":"hello"}]}' | python3 agent.py
+  ```
+
+  The output must be one JSON object with a `reply`. A call fails when the command exits non-zero,
+  runs past `--timeout` (default 120 seconds per call), prints something that is not a JSON object,
+  or leaves out `reply`. A failed trial becomes a trial with no verdict, not a fail.
 
 ## 4. Write tasks
 
@@ -86,8 +95,24 @@ triana-evals tasks from-trace ./traces/<id>.json --cut <index> --id <task-id> \
   --checks checks.json --reason "why this case matters" --set ./set
 ```
 
-`--list` prints every message with its index. `--cut` is the index of the user message the agent
-must answer next. `checks.json` is a JSON list of checks.
+`import` needs `--adapter`, `--in` and `--out`; it needs no `--set`.
+
+- `--adapter chat-jsonl`: `--in` is one file with one conversation per line:
+  `{"id": ..., "messages": [{"role", "content" or "text", "tool_calls"?}], "meta"?: {...}}`. A line
+  without an `id` becomes `line-<n>`.
+- `--adapter tau2`: `--in` is a folder that holds `tasks/<n>/attempts/<attempt>/tau2-results.json`
+  files. Each simulation in them becomes one trace.
+- Output: one file `<id>.json` per conversation in `--out`, marked `scrubbed: true`. Emails and
+  phone numbers are already replaced before anything is written. `--scrub-field NAME` also replaces
+  the value of every key `NAME` in tool calls and trace meta with `[scrubbed]`.
+- A bad line or file stops the import with exit code 2 and names the line or file.
+
+`tasks from-trace` has two forms. With `--list` it prints every message of the trace with its index.
+With `--cut` it adds a replay task whose conversation is messages 0 up to and including the cut.
+`--cut` must be the index of a user message; an assistant message is refused. Also needed: `--id`,
+`--checks` (a JSON file holding a list of checks), `--reason` and `--set`. Optional: `--tags` (comma
+separated), `--split` (`tune`, `held_out` or `regression`), `--context` (a JSON file with the task's
+context object). A trace that was not scrubbed is refused unless you pass `--allow-unscrubbed`.
 
 | Check kind | Fields beside `id`, `kind`, `scope` | Passes when |
 |---|---|---|
@@ -102,14 +127,20 @@ must answer next. `checks.json` is a JSON list of checks.
 
 `scope` is `reply` (default: the new reply only) or `conversation` (everything including the reply).
 
+Each check also needs a unique `id` and a `kind` from the table. A check with a field that its kind
+does not have is refused when you add the task. A `tool_called` check with `times` passes only when
+the call count equals `times`; without it, one matching call is enough. A `tool_order` check allows
+other calls between the named tools.
+
 - **Prefer code checks.** They are free, exact and never drift. Use a `judge` check only for what
   code cannot decide.
 - **Write each check from the set of acceptable replies at that cut.** At many cut points an honest
   reply is a clarifying question. A check that only passes the final answer will fail good replies.
 - **Watch for scrub placeholders.** `import` replaces emails and phone numbers with `[email]` and
-  `[phone]`. If the user's message was only an email, the agent can no longer identify the user and
-  the task fails for a reason that has nothing to do with the agent. The tool prints a `warning:`
-  when a task holds a placeholder. Pick another cut, or retire the task.
+  `[phone]`. A cut conversation can then become unanswerable: if the user's message was only an
+  email, the agent can no longer identify the user and the task fails for a reason that has nothing
+  to do with the agent. The tool prints a `warning:` when a task holds a placeholder. Check every
+  cut task for placeholders before you run the baselines. Pick another cut, or retire the task.
 - **Cut the conversation before the decision you want to test.** If the user has already confirmed
   the action, the task cannot see a change in how the agent asks for confirmation.
 - **One judge question tests one thing, with a yes or no answer.** No scores from 1 to 5.
@@ -126,7 +157,10 @@ things.
 **Build it like this:**
 
 - A wrapper that makes one call to a provider API. Request: `{schema, socket: "judge", question,
-  text}`. Response: `{grade: "pass" | "fail", reason}`.
+  text}`. Response: `{grade: "pass" | "fail", reason, raw}`. `raw` is optional.
+- **Return `raw`: the model's reply exactly as the wrapper received it.** The tool saves it in the
+  eval run's `judge.jsonl`, so the reply can be read later in the app. Without it the app shows the
+  grade and reason only. `raw` must be a string; any other type makes the call fail.
 - **Pin the exact model version.** Use a dated snapshot id, or a deployment with automatic version
   upgrade turned off. Do not use a floating name such as "latest".
 - **Keep the judge prompt in a file** and never build it from changing text such as dates.
@@ -197,7 +231,7 @@ triana-evals diff base-1 base-2 --set ./set --save-noise-floor
 # change the agent, then:
 triana-evals run --set ./set --agent "$AGENT" --judge "$JUDGE" --k 3 --label change --run-id change-1
 triana-evals diff base-1 change-1 --set ./set
-triana-evals show change-1 --set ./set
+triana-evals show change-1 --set ./set   # or open the failing trials in the app, section 9
 triana-evals triage change-1 <task_id> <trial> <bucket> --set ./set
 triana-evals tasks health --set ./set
 ```
@@ -206,10 +240,20 @@ triana-evals tasks health --set ./set
   failure with `show`, and fix or retire tasks that fail for a reason outside the agent (a broken
   cut, a placeholder, a check that rejects a good reply). Fixing a task after the baselines means
   running the baselines again.
-- `run` without `--split` runs every active task, held-out ones too. While you iterate, pass
-  `--split tune`. Run the held-out tasks only for the final comparison.
-- `run` prints one line per finished trial on standard error. Trials run one at a time, so a set
-  with a model judge can take minutes.
+- `run` without `--split` runs every active task, every part including the held-out part. While you
+  iterate, pass `--split tune` (the everyday part). Run the held-out part only for the final
+  comparison. `--split` also accepts `held_out` and `regression`.
+- **Estimate the time before you start.** Trials run one at a time, one after the other. The time is
+  about the number of tasks times `--k` times the time of one trial (the agent call plus every model
+  judge call). Time one trial first with a single task and `--k 1`. Each socket call may take up to
+  `--timeout` seconds (default 120).
+- `run` writes one line per finished trial to standard error and its summary line to standard
+  output only at the end. If your shell tool shows only standard output, you will see nothing until
+  the run is over; read standard error to follow it.
+- **Open the failing trials and read them before you change the agent.** For each failing trial read
+  the conversation, which graders failed and their reasons, and for a model judge the question and
+  the raw reply. Use the app (section 9) or the read routes (section 9.5). Decide the cause first:
+  the agent, the grader, the wrapper or the task. Then change only what the cause points to.
 - Two baseline runs of the same agent come first. They give the noise floor.
 - Read every failed transcript before you call a result. File each failure under one bucket:
   `agent_gap` (the agent is wrong), `grader_disagreement` (the check is wrong), `harness` (the
@@ -242,14 +286,101 @@ triana-evals tasks health --set ./set
   same judge and `diff` the two to see it.
 - No parallel trials. A half-written last line in `trials.jsonl` is not repaired.
 
-## Seeing the results on one page
+## 9. The app: seeing and reading the results
 
-`triana-evals dashboard --set NAME=DIR [--set NAME=DIR ...] --out report.html` writes one HTML file
-that opens from disk. It shows each run's pass rate with its interval and the noise floor, the agent
-time against the judge time, the slowest tasks, and one cell per task per run. It holds no
-conversation text and never names a held-out task, so it is safe to open while tuning. Give several
-`--set` values to compare sets side by side, for example one per coding agent.
+### 9.1 Start it
 
-A pattern check that runs longer than 5 seconds is counted as an error (unknown), never as a pass or
-a fail. Change the limit with `--check-timeout SECONDS` on `run`, `rejudge` and `grade-traces`. If a
-check times out, rewrite the pattern; do not raise the limit to hide it.
+```sh
+triana-evals app --config workspace.json
+triana-evals app --set ./set
+triana-evals app --set main=./set --set helper/main=./other-set
+```
+
+- `--set` takes `DIR`, `NAME=DIR` or `AGENT/NAME=DIR`. `NAME` is the display name of the evaluation
+  suite. `AGENT` groups suites under one agent. With no agent part, the display name is also the
+  agent name. Display names must be unique. An empty agent or name part is refused.
+- `--config FILE` reads a workspace file so you do not retype the suites. Its shape:
+
+  ```json
+  {"schema": "triana-evals/1", "title": "optional page title",
+   "agents": [{"name": "my-agent", "suites": [{"name": "main", "dir": "./set"}]}]}
+  ```
+
+  A relative `dir` is read from the folder that holds the file. You may give `--config` and `--set`
+  together; the `--set` suites come after the file's. Give at least one of them.
+- Other options: `--title`, `--port` (default 8765; 0 lets the system choose) and `--no-open`.
+  Without `--no-open` it opens a browser. It prints `triana-evals app: http://127.0.0.1:PORT/`.
+  Run it as a background process and stop it by its process id when you are done.
+- It serves only on `127.0.0.1`. It is read-only: it never writes to a suite directory and it
+  accepts only GET requests. A new eval run shows up after a refresh; nothing needs rebuilding.
+
+### 9.2 The views
+
+Pick the agent and the suite in the side bar. The top strip names the suite and its version, the
+tasks by part, the graders and the trials per task. It holds the two eval runs being compared,
+"before" and "after".
+
+| View | The question it answers |
+|---|---|
+| Overview | Did the change help, and can you trust that number? |
+| History | How did each number move over the eval runs, and where did the suite version or the model judge change? |
+| Tasks | Which tasks went from pass to fail, or from fail to pass, and how did each task do in every eval run? |
+| Graders | Which grader moved, and how well does each model judge agree with human labels? |
+| Eval runs | What happened in one eval run, task by task and trial by trial? |
+
+**How the default pair is chosen.** "After" is the latest complete eval run. "Before" is the
+baseline when one is marked and it is not the latest run; otherwise it is the complete eval run just
+before the latest. With fewer than two complete eval runs, or when nothing has run since the
+baseline, there is no default pair and the page says what is missing.
+
+### 9.3 Baseline and coverage
+
+- `triana-evals baseline RUN_ID --set DIR` marks a complete eval run as the baseline. It replaces an
+  earlier mark. `baseline --set DIR` shows the mark. `baseline --clear --set DIR` removes it. Mark
+  the baseline once your two baseline runs agree, so later eval runs are compared with it.
+- An optional `coverage.json` in the suite directory says what the suite should cover:
+  `{"schema": "triana-evals/1", "categories": [{"name": "refunds", "tags": ["refund"]}]}`. A category
+  is covered when at least one active task carries one of its tags. The Overview shows covered of
+  total. Without the file it shows "not declared".
+
+### 9.4 Reading one eval run
+
+In the Eval runs view:
+
+1. The list shows every eval run. Choose one to open its run page: settings, pass rate, trials with
+   no verdict, time and cost, and a table with one row per task.
+2. Choose a task. A side panel opens with its trials, each with its verdict.
+3. Choose a trial. The panel shows, in this order: the graders, each with pass or fail and its
+   reason; for a model judge also the question and the raw reply (when your judge socket returned
+   `raw`); the conversation turn by turn with tool calls; and the task. A trial with no verdict
+   shows its error reason and detail instead of graders.
+
+The held-out part never shows task ids or text, only counts.
+
+### 9.5 The same data without a browser
+
+An agent can read the data from the running app. All routes are GET. The `Host` header must be
+`127.0.0.1:PORT` or `localhost:PORT`; any other host gets 403.
+
+| Route | Returns |
+|---|---|
+| `/api/data` | Every number the overview shows: eval runs, pass rates, noise floor, baseline, default pair, health counts, coverage. No conversation text and no held-out task ids. |
+| `/api/run?suite=NAME&run=RUN_ID` | One eval run: settings, the judge identity and lock, and each non-held-out task with its trials (verdict, failed graders, cost, time, turns, error reason). The held-out part is counts only. |
+| `/api/trial?suite=NAME&run=RUN_ID&task=TASK_ID&trial=N` | One trial: the task, the transcript, each grader's result and reason, the model judge's question and raw reply, and the error if there is one. |
+
+`NAME` is the display name from `/api/data`. Errors: 400 for a missing or repeated parameter or a
+bad trial number; 404 for an unknown suite, eval run, task or trial; 403 `held-out task` when you ask
+for a trial of a held-out task. Do not ask for held-out trials; the rule in section 2 still holds.
+
+### 9.6 A snapshot file
+
+`triana-evals dashboard --out report.html --config workspace.json` (or `--set` as above) writes one
+HTML file with the data embedded. It opens from disk and makes no network request. It is a snapshot:
+it holds no conversation text and never names a held-out task, so it is safe to share while you
+tune. It cannot open eval runs or trials; only the app can. `--force` replaces an existing file.
+
+## 10. Time limit of a pattern grader
+
+A pattern grader (`regex`) that runs longer than 5 seconds gives a trial with no verdict, never a
+pass or a fail. Change the limit with `--check-timeout SECONDS` on `run`, `rejudge` and
+`grade-traces`. If a grader times out, rewrite the pattern; do not raise the limit to hide it.

@@ -403,3 +403,121 @@ Known gaps:
 - Runs made before this step have no judge time.
 - The summary table is wider than a normal page and scrolls sideways.
 - `install.sh` was checked for syntax and content but not run on a clean machine.
+
+## Step 10: tabbed dashboard (24 Dec 2026)
+
+Why: the owner found the one long dashboard page hard to use and asked for separate tabs and a page
+that can be worked with, not only read.
+
+Built (SPEC section 14, commit df3ca9b):
+
+- `dashboard` shows five tabs: Overview, Runs, Compare, Tasks, Time. The open tab follows the address
+  hash, so it can be linked and survives a reload.
+- A run comparison with two pickers, filters on the task grid (text, health flag, tag, failing in
+  the latest run), sortable run table, and a warnings list per suite with fixed codes.
+- Still one self-contained file with no network, no conversation text and no held-out task names.
+
+Roles: a spec author wrote SPEC section 14. An independent test author wrote the tests before the
+code. An independent implementation author wrote `src/` and did not change the tests. The
+orchestrator ran the gate and changed neither.
+
+Known gap: the page was still organised around the tool's own words, which the next step changed.
+
+## Step 11: agent-first dashboard, baseline run, eval wording (24 Dec 2026)
+
+Why: the owner opened the tabbed page and could not read it. The page now starts from one question:
+"I changed my agent; did the change help?"
+
+Built (SPEC section 15, commit e0868c5):
+
+- `--set` takes `DIR`, `NAME=DIR` or `AGENT/NAME=DIR`, so one page can hold several agents.
+- `baseline [RUN_ID] [--clear] --set DIR` marks a complete eval run in `baseline.json`. The page
+  compares the latest complete eval run with the baseline by default (the "default pair").
+- The page order is the verdict, the changes, whether to trust the number, then details. New data:
+  health counts, agreement with human labels, held-out trials graded.
+- Wording on the page and in `--help` follows the owner's eval notes: evaluation suite, eval run,
+  task, trial, grader, model judge, trial with no verdict, everyday part, held-out part. Command
+  names, option names, file names and JSON keys did not change.
+
+Roles: spec author, independent test author, independent implementation author, orchestrator gate.
+
+Gate: 882 of 882 tests pass on Python 3.11 and on Python 3.13; ruff, format and mypy clean.
+
+## Step 12: local app (24 Dec 2026)
+
+Why: the owner said the page had too much text and too little emphasis on the numbers, and that it
+should be something reused, not written once.
+
+Built (SPEC section 16, commit 31b9db3):
+
+- `app`: a local web server from the standard library, bound to `127.0.0.1` only, read-only, GET
+  only. `/api/data` is built from the suite directories at each request, so a new eval run shows
+  after a refresh.
+- `--config FILE`: a workspace file naming the agents and their suites, on `app` and `dashboard`.
+- `coverage.json`: an optional declaration of categories and tags, shown as covered of total.
+- Views: Overview, History, Tasks, Graders, Eval runs. One pair picker (before and after) in the top
+  strip. Numbers lead and the explaining paragraphs are gone.
+- `dashboard` still writes one file, now the same app with a snapshot of the data embedded.
+
+Roles: spec author, independent test author, independent implementation author, orchestrator gate.
+
+Gate: 991 of 991 tests pass.
+
+## Step 13: trial drill-down and the judge record (25 Dec 2026)
+
+Why: the owner asked to open one eval run and see the task, the conversation of a trial, and what
+each grader and model judge decided and why. Until then the app showed counts only.
+
+Built (SPEC section 17, commits f926a8a and a262599):
+
+- Two new read routes of the app: `/api/run` and `/api/trial`. Conversation text and grader reasons
+  are served only on these routes, one eval run or one trial at a time. `/api/data` and the
+  snapshot still hold none. Held-out tasks give counts only on `/api/run` and 403 on `/api/trial`.
+  Any request whose `Host` header is not `127.0.0.1` or `localhost` with the served port gets 403.
+- The model judge socket may return an optional `raw` field. `run` and `rejudge` save every judge
+  call that returned a response in `judge.jsonl` in the eval run folder.
+- The Eval runs view shows one eval run's tasks and a trial's graders, conversation and task.
+- Layout fix a262599: the task table in the drill-down no longer clips columns.
+
+Roles: spec author, independent test author, independent implementation author, orchestrator gate.
+
+Gate: 1,325 of 1,325 tests pass.
+
+## Step 14: eval run list, run page, task side panel (25 Dec 2026)
+
+Why: the owner found the Eval runs view confusing with three levels stacked on one page, and chose a
+layout from wireframes.
+
+Built (SPEC section 18, commit 31b5deb). Page only; no command, route or data change:
+
+- The base screen is only the list of eval runs. Choosing one opens a run page with its settings,
+  a strip of numbers and the task table.
+- Choosing a task opens a side panel with its trials. Choosing a trial shows its graders,
+  conversation and task in that panel.
+- The address hash holds run, task and trial. The browser back button and the Escape key step back
+  one level.
+
+Roles: spec author, independent test author, independent implementation author, orchestrator gate.
+
+Gate: 1,463 of 1,463 tests pass on Python 3.11. Python 3.13 was covered by the step 15 gate, not run
+separately for this step.
+
+## Step 15: Triana mark, fonts, palette, icons (25 Dec 2026)
+
+Why: the owner approved the step 14 layout and asked for the brand mark, fonts and palette, and for
+icons that do not look like a default template.
+
+Built (SPEC section 19, commit 8000427). Page only:
+
+- The Triana mark in the side bar and as the page icon.
+- Three font families embedded as WOFF2 `data:` URIs, so the page still makes no network request.
+  The font files and the script that embeds them are under `src/triana_evals/assets/fonts/`.
+- One icon set (Phosphor Icons, regular weight) inlined as SVG for every icon; no emoji or text
+  glyph stands in for an icon.
+- The brand palette, with state text colours chosen so text keeps a contrast of at least 4.5 to 1
+  (the brand's own pass and warning colours measured 4.21 and 3.76 on their backgrounds).
+- `THIRD_PARTY_NOTICES.md` lists the fonts (SIL Open Font Licence 1.1) and the icons (MIT).
+
+Roles: spec author, independent test author, independent implementation author, orchestrator gate.
+
+Gate: 1,592 of 1,592 tests pass on Python 3.11 and on Python 3.13.
