@@ -15,8 +15,12 @@ output.
 ```
 
 It installs the `triana-evals` command from the folder it sits in, with `uv tool install` when `uv`
-is found, else `pipx install`, else `python3 -m pip install --user`. It needs Python 3.11 or newer
-and never uses `sudo`. Check the install with `triana-evals --help`.
+is found, else `pipx install`. With neither, it makes a private virtual environment at
+`${XDG_DATA_HOME:-$HOME/.local/share}/triana-evals/venv`, installs the package into it, and links
+the command at `~/.local/bin/triana-evals` (it says so when that folder is not on `PATH`). This
+works on a Python marked externally managed (Homebrew, Debian, Ubuntu); on Debian and Ubuntu the
+`python3-venv` package must be installed. It needs Python 3.11 or newer, never uses `sudo` and never
+installs into the system Python. Check the install with `triana-evals --help`.
 
 ## Quick start
 

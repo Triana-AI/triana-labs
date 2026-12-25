@@ -1,7 +1,8 @@
 #!/bin/sh
 # Install the triana-evals command from the package directory this script sits in.
-# It uses uv when found, else pipx, else pip for the current user. It never uses sudo, and the
-# only things it downloads are Python packages, through the chosen installer.
+# It uses uv when found, else pipx, else a private virtual environment linked into
+# $HOME/.local/bin. It never uses sudo, never installs into the system Python, and the only
+# things it downloads are Python packages, through the chosen installer.
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -23,10 +24,26 @@ elif command -v pipx >/dev/null 2>&1; then
     echo "installing with pipx install"
     pipx install --force "$here"
 else
-    echo "installing with python3 -m pip install --user"
-    python3 -m pip install --user "$here"
-    echo "note: if the command is not found, add the user scripts folder to PATH:"
-    python3 -c 'import sysconfig; print("  " + sysconfig.get_path("scripts", "posix_user"))'
+    # A Python marked externally managed (PEP 668) refuses user installs, so the package goes
+    # into a virtual environment of its own, replaced on every install.
+    venv=${XDG_DATA_HOME:-$HOME/.local/share}/triana-evals/venv
+    bin_dir=$HOME/.local/bin
+    echo "installing into a private virtual environment: $venv"
+    mkdir -p "$(dirname -- "$venv")"
+    rm -rf "$venv"
+    if ! python3 -m venv "$venv"; then
+        echo "error: python3 -m venv could not make $venv; the venv module or ensurepip is missing (on Debian and Ubuntu install the python3-venv package), or install uv or pipx" >&2
+        exit 1
+    fi
+    "$venv/bin/python" -m pip install "$here"
+    mkdir -p "$bin_dir"
+    rm -f "$bin_dir/triana-evals"
+    ln -s "$venv/bin/triana-evals" "$bin_dir/triana-evals"
+    echo "linked $bin_dir/triana-evals"
+    case ":$PATH:" in
+        *":$bin_dir:"*) ;;
+        *) echo "note: $bin_dir is not on PATH; add it to PATH to run triana-evals" ;;
+    esac
 fi
 
 echo

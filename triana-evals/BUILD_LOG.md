@@ -521,3 +521,32 @@ Built (SPEC section 19, commit 8000427). Page only:
 Roles: spec author, independent test author, independent implementation author, orchestrator gate.
 
 Gate: 1,592 of 1,592 tests pass on Python 3.11 and on Python 3.13.
+
+## Step 16: release fixes from the second blind trial (25 Dec 2026)
+
+Why: a second blind trial (a fresh coding agent with only `AGENT.md`) judged three planted releases
+correctly, and its friction log showed places where the tool broke its own promises or misled. The
+owner asked for all of them fixed before a first release.
+
+Built (SPEC section 20, commits 4127635, f933df5 and the install commit that adds this entry):
+
+- `run` and `run --resume` scrub what they save, after grading: the transcript, grader reasons,
+  `judge.jsonl` and error details. `--scrub-field NAME` and `--no-scrub` on `run`; the manifest
+  gains `scrubbed`; a resume with the other setting is refused. `rejudge` copies the setting and
+  warns once when a saved reply holds a placeholder. The app marks an eval run that is not
+  scrubbed.
+- `diff`, `tasks health` and `metrics` leave out held-out task ids unless `--include-held-out` is
+  given, and count what they left out under `withheld`.
+- The default pair is never a re-judged copy and prefers a run with a different agent.
+- `tasks health` and the app's health counts leave out re-judged copies; `tasks health --label`.
+- The judge socket may report `cost_usd`. Trial rows gain `judge_cost_usd`; `metrics` and
+  `/api/data` give the run's judge cost beside the agent cost. The run page shows the total cost
+  with both parts, and a wall time tile.
+- `diff` gives `call` (`better`, `worse` or `cannot tell`) on its first line.
+- The side bar shows the workspace title only when it is not the default title.
+- `install.sh` falls back to a private virtual environment and a link in `~/.local/bin` instead of
+  `pip install --user`, which an externally managed Python refuses.
+
+Roles: spec author, independent test author, independent implementation author, orchestrator gate.
+
+Gate: to be filled by the verifier
