@@ -1447,3 +1447,18 @@ With no saved noise floor the call is `cannot tell` and the text says a noise fl
 
 - The side bar shows the workspace title under the mark only when it differs from the default
   title, so `Triana Evals` is not written twice.
+
+### 20.8 Install script on a managed Python
+
+A clean-account install test showed the last fallback (`python3 -m pip install --user`) fails on a
+Python marked externally managed (PEP 668: Homebrew, Debian, Ubuntu). From this step, when neither
+`uv` nor `pipx` is found, `install.sh`:
+
+- creates a private virtual environment at `${XDG_DATA_HOME:-$HOME/.local/share}/triana-evals/venv`
+  with `python3 -m venv` (replacing one that is already there), and installs the package into it
+  with that environment's own `pip`;
+- links the command at `$HOME/.local/bin/triana-evals` (creating the folder; replacing an older
+  link), and prints a note naming that folder when it is not on `PATH`;
+- never calls `pip install --user` and never passes `--break-system-packages`;
+- exits non-zero with one `error:` line when `python3 -m venv` fails, naming the missing piece
+  (on Debian and Ubuntu, the `python3-venv` package).
