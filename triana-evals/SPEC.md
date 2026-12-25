@@ -1362,3 +1362,88 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   (19.7): pass `#006b30` on `#cbf4d5`, fail `#c90f1a` on `#ffdfd9`, warning `#855700` on
   `#ffecc9`, each at least 4.5 to 1 (5.54, 4.71 and 5.38). The dot and border values `#008039` and
   `#a66d00`, and the text values `#006b30` and `#855700`, must each appear in the CSS.
+
+## 20. Release fixes: scrubbed runs, held-out ids, default pair, health scope, judge cost, the call (step 16)
+
+Why: a second blind trial (a fresh coding agent with only `AGENT.md`) judged three planted releases
+correctly, and its friction log showed places where the tool breaks its own promises or misleads.
+The owner asked for all of them fixed before a first release. Earlier sections stay in force unless
+this section says otherwise.
+
+### 20.1 Saved runs are scrubbed
+
+`import` scrubs traces, but a replayed agent's own reply, tool calls and tool results were saved
+as they came. From this step `run` and `run --resume` scrub what they save:
+
+- Graders and the model judge still see the unscrubbed evidence. Scrubbing happens after grading,
+  just before writing.
+- The section 8 scrub (emails, phone numbers) is applied to every string of the saved transcript
+  (reply, tool call arguments and results, end state), to every grader `reason` in the trial row,
+  to `reason`, `raw` and `question` in `judge.jsonl`, and to `detail` in error rows.
+- `--scrub-field NAME` (repeatable) on `run` also replaces the value of every key `NAME` in saved
+  tool calls and end state with `[scrubbed]`, as in section 8.
+- `--no-scrub` on `run` saves everything as it came. The manifest gains `scrubbed`: `true`, or
+  `false` with `--no-scrub`. `run --resume` keeps the run's setting and refuses a different one.
+  Manifests written before this step have no `scrubbed` key and read as not scrubbed.
+- `rejudge` grades from the saved transcript, so on a scrubbed run the judge sees placeholders. The
+  new run copies the source run's `scrubbed` value. `rejudge` prints one `warning:` line when the
+  source run is scrubbed and any saved reply holds a placeholder.
+- `/api/data` gains per eval run `scrubbed` (true, false). The run page marks an eval run that is
+  not scrubbed with the words `not scrubbed`.
+
+### 20.2 Held-out task ids are withheld everywhere results are read
+
+A task is held-out by its current part. Unless `--include-held-out` is given:
+
+- `diff`: the pass-to-fail and fail-to-pass lists leave out held-out tasks. Text and JSON gain
+  `withheld`: `{"pass_to_fail": n, "fail_to_pass": n}`. The paired difference still uses all tasks.
+- `tasks health`: flags of held-out tasks are counted in the totals but their ids are not listed;
+  text and JSON gain `withheld` with the count per flag.
+- `metrics`: per-task rows of held-out tasks are left out; the per-part totals stay; `withheld`
+  gives the number of rows left out.
+- `tasks split`, `tasks list` and `tasks graduate` manage the suite and still print ids.
+
+### 20.3 Default pair
+
+`rejudged_from` runs are never chosen as before or after. With `candidates` = the complete eval
+runs that are not re-judged copies, oldest first:
+
+- A baseline is marked and it is a candidate: `run_a` is the baseline. `run_b` is the latest
+  candidate that started after the baseline and whose agent identity or agent label differs from
+  the baseline's; when there is none, the latest candidate that is not the baseline; when there is
+  none, no default pair.
+- No baseline: `run_b` is the latest candidate. `run_a` is the latest earlier candidate whose agent
+  identity or agent label differs from `run_b`'s; when there is none, the candidate just before
+  `run_b`; with fewer than two candidates, no default pair.
+
+### 20.4 Health scope
+
+`tasks health`, and the health counts of `/api/data`, leave out re-judged copies. `tasks health`
+gains `--label LABEL` (repeatable) to count only eval runs with that agent label, prints
+`counted N eval run(s): ID, ...` and gives `runs_counted` in JSON.
+
+### 20.5 Judge cost
+
+- The judge socket response gains optional `cost_usd` (a number; any other type is
+  `socket_bad_shape`). `judge.jsonl` lines gain `cost_usd` (null when absent).
+- Trial rows gain `judge_cost_usd`: the sum over the trial's judge calls that reported a cost, null
+  when none did. Rows written before this step read as null.
+- `metrics` and `/api/data` give per eval run `judge_cost_usd` (the sum, null when no trial has
+  one) beside the existing agent cost, and `judge_cost_reported` (trials with a judge cost of
+  trials that made a judge call).
+- Run page: the cost tile shows the total of agent and judge cost, with the two parts under it, and
+  says `judge cost not reported` when judge calls ran and none reported a cost. The `time` group
+  gains a wall time tile (end minus start), so a gap between wall time and agent plus judge time
+  can be seen.
+
+### 20.6 The call
+
+`diff` gains `call`: `better`, `worse` or `cannot tell`, by the rule the app already uses: better
+or worse only when the difference is outside the noise floor and its interval leaves out zero.
+JSON has the key `call`; the text output's first line is `call: ...`. `noise_floor.verdict` stays.
+With no saved noise floor the call is `cannot tell` and the text says a noise floor is missing.
+
+### 20.7 Small things
+
+- The side bar shows the workspace title under the mark only when it differs from the default
+  title, so `Triana Evals` is not written twice.
