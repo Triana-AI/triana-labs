@@ -1341,3 +1341,7 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   contrast rule is not tested: the listed light text colour `#92938f` is about 3 to 1 on the card
   colour `#fdfdfb`, so the spec needs to say where that colour may carry text.
 
+- Contrast, made exact: the 4.5 to 1 rule covers text in `#0b0c08`, `#3a3b37` and `#686965` on the
+  three light surfaces, state text on its soft background, and `#cdcec9` on `#080a05`. The faint
+  ink `#92938f` (about 3 to 1 on cards) carries no text: it is for rules, dots, disabled marks and
+  placeholder strokes only. Text that is faint today moves to `#686965`.
