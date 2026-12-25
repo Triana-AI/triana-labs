@@ -189,6 +189,8 @@ nav.views button[aria-current="page"] { background: var(--surface); color: var(-
 .t-value .of b { font: 600 12.5px/1 var(--font-num); color: var(--ink); }
 .t-value .num.none { color: var(--ink-3); }
 .t-sub { color: var(--ink-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The run page strip has narrow tiles: its sub-lines wrap instead of being cut off. */
+.metrics .t-sub { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
 .t-pair { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--ink-2); margin-top: auto; padding-top: 4px; border-top: 1px dashed var(--line); white-space: nowrap; overflow: hidden; }
 .t-pair .num { font-size: 13px; }
 .t-pair .b { color: var(--ink-3); }
@@ -822,7 +824,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
   }
 
   // ================================================================ tiles
-  // spec: {label, value, unit, of: [n, total, word], sub, help, warns: [text], pair: {a, b, delta, tone}, tone, valueClass, extra}
+  // spec: {label, value, unit, of: [n, total, word], sub (text, or a list of lines), help, warns: [text], pair: {a, b, delta, tone}, tone, valueClass, extra}
   function tile(spec) {
     var marks = el("span", { "class": "marks" }, [
       (spec.warns || []).length ? helpMark(spec.warns.join(" \u00b7 "), "warn", "Warning") : null,
@@ -844,7 +846,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
     return el("div", { "class": "tile" + (spec.tone ? " tone-" + spec.tone : ""), id: spec.id }, [
       el("div", { "class": "t-head" }, [el("span", { "class": "t-label" + (spec.label === "pass^k" ? " raw" : ""), text: spec.label }), marks]),
       value,
-      spec.sub ? el("div", { "class": "t-sub", text: spec.sub, title: spec.sub }) : null,
+      spec.sub ? el("div", { "class": "t-subs" }, (Array.isArray(spec.sub) ? spec.sub : [spec.sub]).map(function (line) { return el("div", { "class": "t-sub", text: line, title: line }); })) : null,
       spec.extra || null,
       pair
     ]);
@@ -1852,13 +1854,13 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
     var spent = (isNum(t.agent_ms_total) ? t.agent_ms_total : 0) + (isNum(t.judge_ms_total) ? t.judge_ms_total : 0);
     fill("time", [
       tile({ label: "Cost", value: money(r.cost_usd_total + judgeCost),
-        sub: "agent " + money(r.cost_usd_total) + " \u00b7 " + (!judged ? "no judge calls" : jc[0] === 0 ? "judge cost not reported" : "judge " + money(judgeCost) + (jc[0] < jc[1] ? " (" + jc[0] + " of " + jc[1] + " trials)" : "")),
+        sub: ["agent " + money(r.cost_usd_total), !judged ? "no judge calls" : jc[0] === 0 ? "judge cost not reported" : "judge " + money(judgeCost) + (jc[0] < jc[1] ? " (" + jc[0] + " of " + jc[1] + " trials)" : "")],
         help: "Agent cost plus model judge cost, over the trials that reported one." }),
-      tile({ label: "Wall time", value: wd[0], unit: wd[1], sub: wall === null ? "not ended" : "agent + judge " + durText(spent),
+      tile({ label: "Wall time", value: wd[0], unit: wd[1], sub: wall === null ? "not ended" : ["end minus start", "agent + judge " + durText(spent)],
         help: "End minus start of the eval run. A large gap to agent plus judge time is time spent outside the two." }),
-      tile({ label: "Agent time", value: ad[0], unit: ad[1], sub: isNum(t.agent_ms_median) ? "median " + durText(t.agent_ms_median) + " per trial" : "not reported" }),
+      tile({ label: "Agent time", value: ad[0], unit: ad[1], sub: isNum(t.agent_ms_median) ? ["median " + durText(t.agent_ms_median), "per trial"] : "not reported" }),
       tile({ label: "Judge time", value: jd[0], unit: jd[1], sub: r.judge_identity ? plural(t.judge_reported, "trial") + " reported" : "no model judge" }),
-      tile({ label: "Slowest task", value: sd[0], unit: sd[1], sub: slow ? "mean \u00b7 " + slow.task_id : "not reported" })
+      tile({ label: "Slowest task", value: sd[0], unit: sd[1], sub: slow ? ["mean", slow.task_id] : "not reported" })
     ]);
   }
 
@@ -1907,7 +1909,7 @@ pre.box { margin: 0; padding: 7px 9px; background: var(--sunk); border: 1px soli
       el("span", { "class": "dim", text: "trials" })
     ]);
     var shown = rows.filter(function (x) { return filterMatch(D.filter, x.s); });
-    var head = el("tr", {}, [th("Task"), th("Verdict"), th("Passed", "r"), th("Graders failed"), th("Time", "r"), th("Cost", "r")]);
+    var head = el("tr", {}, [th("Task"), th("Verdict"), th("Passed", "r"), th("Graders failed"), th("Time", "r"), th("Agent cost", "r")]);
     var body = el("tbody", {}, shown.length ? shown.map(function (x) {
       var t = x.t, s = x.s;
       function pick() { openTask(t.task_id); }
