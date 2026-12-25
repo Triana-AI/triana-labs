@@ -1353,3 +1353,12 @@ take the Triana brand tokens (`triana-brand-tokens.css` of the Triana app), by v
   `#006b30` (5.54 on `#cbf4d5`), warning text `#855700` (5.38 on `#ffecc9`); fail text stays
   `#c90f1a` (4.71 on `#ffdfd9`). The 4.5 rule for state text is tested on these three text values,
   not on `#008039` and `#a66d00`.
+- Faint ink (19.7): `#92938f`, written as hex or as `rgb(146, 147, 143)`, directly or through a
+  custom property (following `var()` chains), is never the value of a `color` declaration in the
+  CSS, an inline style, or a `color` style written in the script. Other properties (`border-color`,
+  `background`, `stroke`, `fill`, `outline`) may use it. SVG `fill` and `stroke` attributes are not
+  `color` properties.
+- Contrast and state text: the pairs are checked on the fixed values the spec names (state text
+  `#008039`, `#c90f1a` and `#a66d00` on `#cbf4d5`, `#ffdfd9` and `#ffecc9`). Pass and warning
+  measure 4.21 and 3.76, so they fail until the spec fixes those state text values.
+

@@ -569,6 +569,37 @@ def test_the_brand_text_pairs_reach_4_5_to_1(fg: str, bg: str) -> None:
     assert contrast(fg, bg) >= 4.5, f"{fg} on {bg}: {contrast(fg, bg):.2f}"
 
 
+FAINT = "#92938f"
+
+
+def is_faint(value: str, custom: dict[str, list[str]], seen: frozenset[str] = frozenset()) -> bool:
+    """True when the value is the faint ink, directly, as rgb(), or through custom properties."""
+    value = value.strip().lower()
+    if value == FAINT or re.fullmatch(r"rgba?\(\s*146[,\s]+147[,\s]+143\b.*\)", value):
+        return True
+    for name in re.findall(r"var\(\s*(--[\w-]+)", value):
+        if name not in seen and any(
+            is_faint(v, custom, seen | {name}) for v in custom.get(name, [])
+        ):
+            return True
+    return False
+
+
+def test_the_faint_ink_is_never_a_text_colour(page: tuple[str, Page]) -> None:
+    """`#92938f` may be a border, background, stroke, fill or outline, but never the value of a
+    `color` property, directly or through a custom property that is used as `color`."""
+    css = re.sub(r"data:[^\"')\s]+", "", css_of(page))
+    custom: dict[str, list[str]] = {}
+    for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;}]+)", css):
+        custom.setdefault(name, []).append(value)
+    declared = re.findall(r"(?<![\w-])color\s*:\s*([^;}]+)", css)
+    declared += re.findall(r"(?<![\w-])color[\"']?\s*:\s*[\"']([^\"';]+)", script_of(page))
+    declared += re.findall(r"""(?<![\w-])color=["']([^"']+)""", "\n".join(page[1].attr_values))
+    assert declared
+    for value in declared:
+        assert not is_faint(value, custom), f"color: {value}"
+
+
 def test_no_gradient_but_the_dot_grid(page: tuple[str, Page]) -> None:
     css = css_of(page)
     assert not re.search(r"(?:linear|conic|repeating-[a-z]+)-gradient\(", css)
